@@ -1,0 +1,191 @@
+import io
+import sys
+from pathlib import Path
+
+import numpy as np
+from PIL import Image
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path[:0] = [str(ROOT / "protocol"), str(ROOT / "ground")]
+import packets as P  # noqa: E402
+import ground_station as G  # noqa: E402
+
+
+def _jpeg_split(img, q):
+    buf = io.BytesIO()
+    img.save(buf, "JPEG", quality=q, subsampling=2)
+    d = buf.getvalue()
+    i = 2
+    while True:
+        seg = int.from_bytes(d[i + 2:i + 4], "big")
+        if d[i + 1] == 0xDA:
+            end = i + 2 + seg
+            return d[:end], d[end:-2]
+        i += 2 + seg
+
+
+def _roi_packets(img, q=40, track=3, roi=7):
+    """What the drone would send for img (w, h multiples of 32)."""
+    w, h = img.size
+    tiles = [img.crop((x, y, x + 32, y + 32)) for y in range(0, h, 32) for x in range(0, w, 32)]
+    hdr, _ = _jpeg_split(tiles[0], q)
+    out, seq = [], 0
+    parts = [hdr[i:i + P.MAX_HDR_DATA] for i in range(0, len(hdr), P.MAX_HDR_DATA)]
+    for k, part in enumerate(parts):
+        out.append(P.Hdr(node=1, seq=seq, ack_req=False, quality=q, tile_w=32, tile_h=32, mode=0, part=k,
+                         n_parts=len(parts), data=part))
+        seq += 1
+    out.append(P.RoiInfo(node=1, seq=seq, ack_req=False, track=track, roi=roi, w=w, h=h, tile=32, codec=0,
+                         quality=q, n_tiles=len(tiles)))
+    for i, t in enumerate(tiles):
+        seq += 1
+        out.append(P.RoiTile(node=1, seq=seq, ack_req=i == len(tiles) - 1, track=track, roi=roi, index=i,
+                             data=_jpeg_split(t, q)[1]))
+    return out
+
+
+def _test_image():
+    yy, xx = np.mgrid[0:64, 0:32]
+    return Image.fromarray(np.stack([xx * 8, yy * 4, 255 - yy * 4], -1).astype(np.uint8))
+
+
+def test_parse_serial_line():
+    raw = P.encode(P.Lost(node=1, seq=2, ack_req=False, track=4, east_m=1.0, north_m=2.0, t_s=3.0))
+    rssi, snr, pkt = G.parse_line(f"PKT -97.5 6.25 {raw.hex()}")
+    assert (rssi, snr) == (-97.5, 6.25)
+    assert pkt.track == 4
+    assert G.parse_line("ACK seq=3 bitmap=0000000f") is None
+
+
+def test_roi_is_rebuilt_from_tiles(tmp_path):
+    img = _test_image()
+    st = G.GroundStation(tmp_path)
+    for p in _roi_packets(img):
+        st.handle(p, -90.0, 5.0)
+    out = st.finish_roi()
+    assert out is not None and out.exists()
+    rebuilt = np.asarray(Image.open(out).convert("RGB")).astype(int)
+    assert rebuilt.shape == (64, 32, 3)
+    assert np.abs(rebuilt - np.asarray(img).astype(int)).mean() < 12
+
+
+def test_missing_tile_is_grey_and_reported(tmp_path):
+    img = _test_image()
+    st = G.GroundStation(tmp_path)
+    for p in _roi_packets(img):
+        if isinstance(p, P.RoiTile) and p.index == 1:
+            continue
+        st.handle(p, -90.0, 5.0)
+    out = st.finish_roi()
+    rebuilt = np.asarray(Image.open(out).convert("RGB"))
+    assert tuple(rebuilt[40, 16]) == G.GREY
+    assert st.last_missing == [1]
+
+
+def test_header_is_cached_across_rois(tmp_path):
+    img = _test_image()
+    st = G.GroundStation(tmp_path)
+    for p in _roi_packets(img, roi=1):
+        st.handle(p, -90.0, 5.0)
+    second = [p for p in _roi_packets(img, roi=2) if not isinstance(p, P.Hdr)]
+    for p in second:
+        st.handle(p, -90.0, 5.0)
+    out = st.finish_roi()
+    assert np.abs(np.asarray(Image.open(out).convert("RGB")).astype(int) - np.asarray(img).astype(int)).mean() < 12
+
+
+def test_detections_logged(tmp_path):
+    st = G.GroundStation(tmp_path)
+    st.handle(P.Detect(node=1, seq=0, ack_req=False, t_s=12.0, people=[
+        P.Person(track=2, cls=0, conf=0.8, east_m=3.0, north_m=-4.5, vx=0, vy=0, w_m=0.5, h_m=1.75)]), -100.0, -2.0)
+    rows = (tmp_path / "detections.csv").read_text().strip().splitlines()
+    assert rows[0].startswith("t_s,track")
+    assert rows[1].split(",")[:2] == ["12.0", "2"]
+
+
+def test_rebuilt_roi_is_checked_by_verifier(tmp_path):
+    seen = []
+    st = G.GroundStation(tmp_path, verifier=lambda im: seen.append(im.size) or 0.73)
+    for p in _roi_packets(_test_image()):
+        st.handle(p, -90.0, 5.0)
+    assert seen == [(32, 64)]
+    rows = (tmp_path / "rois.csv").read_text().strip().splitlines()
+    assert rows[0].startswith("track,roi")
+    assert rows[1].split(",")[:2] == ["3", "7"] and rows[1].split(",")[-1] == "0.730"
+
+
+def test_repeated_roi_info_keeps_tiles(tmp_path):
+    pk = _roi_packets(_test_image())
+    info = next(p for p in pk if isinstance(p, P.RoiInfo))
+    st = G.GroundStation(tmp_path)
+    for p in pk:
+        st.handle(p, -90.0, 5.0)
+        if isinstance(p, P.RoiTile) and p.index == 0:
+            st.handle(info, -90.0, 5.0)  # resend round repeats ROI_INFO
+    assert st.last_missing == []
+
+
+def test_tiles_before_lost_roi_info_are_kept(tmp_path):
+    pk = _roi_packets(_test_image())
+    info = next(p for p in pk if isinstance(p, P.RoiInfo))
+    st = G.GroundStation(tmp_path)
+    for p in pk:
+        if p is not info:
+            st.handle(p, -90.0, 5.0)  # first ROI_INFO lost
+    st.handle(info, -90.0, 5.0)       # arrives in the resend round
+    out = st.finish_roi()
+    assert out is not None and st.last_missing == []
+
+
+def test_headers_survive_restart(tmp_path):
+    img = _test_image()
+    st = G.GroundStation(tmp_path)
+    for p in _roi_packets(img, roi=1):
+        st.handle(p, -90.0, 5.0)
+    st2 = G.GroundStation(tmp_path)  # PC script restarted
+    for p in _roi_packets(img, roi=2):
+        if not isinstance(p, P.Hdr):
+            st2.handle(p, -90.0, 5.0)
+    assert st2.last_missing == []
+
+
+def test_corrupt_tile_counts_as_missing(tmp_path):
+    st = G.GroundStation(tmp_path)
+    for p in _roi_packets(_test_image()):
+        if isinstance(p, P.RoiTile) and p.index == 0:
+            p = P.RoiTile(node=p.node, seq=p.seq, ack_req=p.ack_req, track=p.track, roi=p.roi, index=0,
+                          data=b"\xff\xc0\x00\x11")  # bytes the JPEG decoder rejects
+        st.handle(p, -90.0, 5.0)
+    st.finish_roi()
+    assert 0 in st.last_missing
+
+
+def test_truncated_line_raises_value_error():
+    import pytest
+    with pytest.raises(ValueError):
+        G.parse_line("PKT -90.0 5.0 4101")  # ROI_INFO cut short
+
+
+def test_tx_line_is_parsed_as_packet():
+    raw = P.encode(P.Lost(node=1, seq=2, ack_req=False, track=4, east_m=1.0, north_m=2.0, t_s=3.0))
+    rssi, snr, pkt = G.parse_line(f"TX {raw.hex()}")
+    assert (rssi, snr) == (0.0, 0.0) and pkt.track == 4
+    assert G.parse_line("-> DETECT   13 B   46 ms st=0") is None
+
+
+def test_acker_mirrors_ground_receiver():
+    ack = G.Acker()
+    info = P.RoiInfo(node=1, seq=10, ack_req=False, track=3, roi=1, w=32, h=64, tile=32, codec=0, quality=30, n_tiles=2)
+    t0 = P.RoiTile(node=1, seq=11, ack_req=False, track=3, roi=1, index=0, data=b"a")
+    t1 = P.RoiTile(node=1, seq=12, ack_req=True, track=3, roi=1, index=1, data=b"b")
+    assert ack.handle(info, -80.0, 7.0) is None and ack.handle(t0, -80.0, 7.0) is None
+    a = P.decode(ack.handle(t1, -80.0, 7.0))
+    assert (a.acked_seq, a.track, a.roi, a.bitmap) == (12, 3, 1, 0b11)
+    # next ROI's tiles reset the bitmap even if its ROI_INFO was lost
+    t2 = P.RoiTile(node=1, seq=13, ack_req=True, track=3, roi=2, index=0, data=b"c")
+    a = P.decode(ack.handle(t2, -80.0, 7.0))
+    assert (a.roi, a.bitmap) == (2, 0b1)
+    # HDR / HELLO acks carry no ROI
+    h = P.Hdr(node=1, seq=14, ack_req=True, quality=30, tile_w=32, tile_h=32, mode=0, part=0, n_parts=1, data=b"x")
+    a = P.decode(ack.handle(h, -80.0, 7.0))
+    assert (a.acked_seq, a.track, a.roi, a.bitmap) == (14, 0xFF, 0xFF, 0)

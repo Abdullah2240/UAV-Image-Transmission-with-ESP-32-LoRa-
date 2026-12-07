@@ -1,0 +1,484 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>System architecture: Task-Aware Selective Image Transmission over LoRa</title>
+<style>
+  :root {
+    --bg: #fbfbf9; --panel: #ffffff; --ink: #17202a; --muted: #5b6673; --line: #e3e6ea;
+    --accent: #0b6e4f; --accent-soft: #e3f2ec; --drone: #1d5fa8; --drone-soft: #e6eef8;
+    --ground: #0b6e4f; --ground-soft: #e3f2ec; --warn: #a15c07; --warn-soft: #fbf0e0;
+    --code-bg: #f2f4f6; --mono: "Cascadia Code", "JetBrains Mono", Consolas, monospace;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --bg: #101418; --panel: #161b21; --ink: #e6e9ed; --muted: #9aa5b1; --line: #2a323b;
+      --accent: #46c08f; --accent-soft: #15302a; --drone: #6aa8f0; --drone-soft: #172636;
+      --ground: #46c08f; --ground-soft: #15302a; --warn: #f0b35a; --warn-soft: #33270f; --code-bg: #1d242c;
+    }
+  }
+  :root[data-theme="dark"] {
+    --bg: #101418; --panel: #161b21; --ink: #e6e9ed; --muted: #9aa5b1; --line: #2a323b;
+    --accent: #46c08f; --accent-soft: #15302a; --drone: #6aa8f0; --drone-soft: #172636;
+    --ground: #46c08f; --ground-soft: #15302a; --warn: #f0b35a; --warn-soft: #33270f; --code-bg: #1d242c;
+  }
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; }
+  body { margin: 0; background: var(--bg); color: var(--ink); font: 16px/1.65 "Segoe UI", Inter, system-ui, sans-serif; }
+  .layout { display: grid; grid-template-columns: 250px minmax(0, 1fr); max-width: 1240px; margin: 0 auto; }
+  nav { position: sticky; top: 0; align-self: start; height: 100vh; overflow-y: auto; padding: 28px 18px; border-right: 1px solid var(--line); font-size: 14px; }
+  nav .brand { font-weight: 700; font-size: 13px; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); margin-bottom: 14px; }
+  nav a { display: block; color: var(--muted); text-decoration: none; padding: 4px 8px; border-radius: 6px; }
+  nav a:hover { background: var(--code-bg); color: var(--ink); }
+  nav a.sub { padding-left: 20px; font-size: 13px; }
+  nav button { margin-top: 18px; width: 100%; padding: 7px; border: 1px solid var(--line); background: var(--panel); color: var(--ink); border-radius: 6px; cursor: pointer; font: inherit; font-size: 13px; }
+  main { padding: 36px 48px 80px; min-width: 0; }
+  header.doc { border-bottom: 1px solid var(--line); padding-bottom: 22px; margin-bottom: 10px; }
+  .eyebrow { font-size: 12px; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+  h1 { font-size: 30px; line-height: 1.25; margin: 6px 0 10px; letter-spacing: -.01em; }
+  h2 { font-size: 23px; margin: 48px 0 10px; padding-top: 8px; letter-spacing: -.005em; }
+  h3 { font-size: 17px; margin: 26px 0 8px; }
+  p { margin: 0 0 12px; }
+  .lead { font-size: 17px; color: var(--ink); max-width: 70ch; }
+  .meta { color: var(--muted); font-size: 14px; }
+  .num { color: var(--muted); font-weight: 600; margin-right: 6px; }
+  code, .mono { font-family: var(--mono); font-size: 13.5px; }
+  code { background: var(--code-bg); padding: 1px 5px; border-radius: 4px; }
+  pre { background: var(--code-bg); padding: 14px 16px; border-radius: 8px; overflow-x: auto; font-family: var(--mono); font-size: 13px; line-height: 1.5; }
+  table { border-collapse: collapse; width: 100%; margin: 8px 0 18px; font-size: 14px; background: var(--panel); }
+  th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { font-size: 12.5px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); font-weight: 600; background: var(--code-bg); }
+  td.r, th.r { text-align: right; font-variant-numeric: tabular-nums; }
+  .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 12px; margin: 14px 0 6px; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; }
+  .card .k { font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: .05em; }
+  .card .v { font-size: 22px; font-weight: 700; margin: 2px 0; }
+  .card .d { font-size: 13px; color: var(--muted); }
+  .tag { display: inline-block; font-size: 11.5px; font-weight: 600; padding: 1px 8px; border-radius: 99px; vertical-align: 1px; }
+  .tag.drone { background: var(--drone-soft); color: var(--drone); }
+  .tag.ground { background: var(--ground-soft); color: var(--ground); }
+  .tag.warn { background: var(--warn-soft); color: var(--warn); }
+  .tag.done { background: var(--accent-soft); color: var(--accent); }
+  .note { border-left: 3px solid var(--warn); background: var(--warn-soft); padding: 10px 14px; border-radius: 0 8px 8px 0; margin: 12px 0 16px; font-size: 14.5px; }
+  .figure { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 16px; margin: 12px 0 8px; overflow-x: auto; }
+  .caption { font-size: 13px; color: var(--muted); margin: 0 0 18px; }
+  svg { display: block; max-width: 100%; height: auto; font-family: "Segoe UI", system-ui, sans-serif; }
+  svg .box { fill: var(--panel); stroke: var(--line); stroke-width: 1.5; }
+  svg .boxd { fill: var(--drone-soft); stroke: var(--drone); stroke-width: 1.5; }
+  svg .boxg { fill: var(--ground-soft); stroke: var(--ground); stroke-width: 1.5; }
+  svg .t { fill: var(--ink); font-size: 13px; }
+  svg .tb { fill: var(--ink); font-size: 14px; font-weight: 700; }
+  svg .tm { fill: var(--muted); font-size: 11.5px; }
+  svg .ln { stroke: var(--muted); stroke-width: 1.5; fill: none; }
+  svg .lnd { stroke: var(--drone); stroke-width: 1.6; fill: none; }
+  svg .lng { stroke: var(--ground); stroke-width: 1.6; fill: none; }
+  svg .dash { stroke-dasharray: 5 4; }
+  svg .life { stroke: var(--line); stroke-width: 2; stroke-dasharray: 3 4; }
+  .bits td { text-align: center; font-family: var(--mono); font-size: 12.5px; }
+  ol, ul { padding-left: 22px; margin: 0 0 14px; }
+  li { margin: 3px 0; }
+  @media (max-width: 900px) { .layout { grid-template-columns: 1fr; } nav { position: static; height: auto; border-right: 0; border-bottom: 1px solid var(--line); } main { padding: 24px 18px 60px; } }
+</style>
+</head>
+<body>
+<div class="layout">
+<nav>
+  <div class="brand">System architecture</div>
+  <a href="#overview">1. Overview</a>
+  <a href="#camera">2. ESP32 camera module</a>
+  <a class="sub" href="#camera-hw">Hardware &amp; wiring</a>
+  <a class="sub" href="#camera-pipeline">Per-frame pipeline</a>
+  <a class="sub" href="#camera-policy">Send-once policy</a>
+  <a class="sub" href="#camera-codec">Picture compression</a>
+  <a href="#tx">3. LoRa transmitter</a>
+  <a class="sub" href="#tx-packets">Packet format</a>
+  <a href="#rx">4. LoRa receiver</a>
+  <a href="#sequence">5. One person, end to end</a>
+  <a href="#laptop">6. Laptop ground station</a>
+  <a href="#detection">7. Detection models</a>
+  <a href="#data">8. Datasets &amp; training</a>
+  <a href="#testing">9. Testing</a>
+  <a href="#open">10. Assumptions &amp; open items</a>
+  <button id="theme" type="button">Switch light / dark</button>
+</nav>
+
+<main>
+<header class="doc">
+  <div class="eyebrow">Embedded Systems &middot; Project 1 &middot; As of 4 December 2026</div>
+  <h1>Task-Aware Selective Image Transmission over LoRa: how every part works and how they communicate</h1>
+  <p class="lead">A drone camera finds people stranded after a flood. It sends each person's position, and one small compressed picture of them, over a long-range LoRa radio to a laptop on the ground. LoRa carries only a few kilobits per second, so <strong>whole frames are never sent</strong>. Each person's picture goes once; after that, only 13-byte position updates.</p>
+  <p class="meta">Code: <code>firmware/</code> (ESP32), <code>protocol/</code> (packet format), <code>ground/</code> (laptop), <code>detector/</code> (models), <code>sim/</code> (simulation and benchmarks). Supporting research: <code>docs/00-index.md</code>.</p>
+</header>
+
+<!-- ============================================================ 1 -->
+<h2 id="overview"><span class="num">1</span>Overview</h2>
+<div class="figure">
+<svg viewBox="0 0 980 350" role="img" aria-label="Block diagram: drone node with camera, ESP32 and LoRa transmitter; radio link; ground node with LoRa receiver, ESP32 and laptop">
+  <defs>
+    <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="currentColor" style="color:var(--muted)"/></marker>
+  </defs>
+  <rect x="10" y="20" width="430" height="250" rx="12" class="boxd" opacity=".55"/>
+  <text x="26" y="44" class="tb">DRONE NODE</text>
+  <rect x="540" y="20" width="430" height="250" rx="12" class="boxg" opacity=".55"/>
+  <text x="556" y="44" class="tb">GROUND</text>
+
+  <rect x="30" y="64" width="120" height="70" rx="8" class="box"/>
+  <text x="90" y="94" text-anchor="middle" class="tb">Camera</text>
+  <text x="90" y="113" text-anchor="middle" class="tm">OV2640 / OV5640</text>
+
+  <rect x="180" y="64" width="240" height="180" rx="8" class="box"/>
+  <text x="300" y="90" text-anchor="middle" class="tb">ESP32-S3</text>
+  <text x="196" y="116" class="t">1 detect people (4 tiles)</text>
+  <text x="196" y="138" class="t">2 image box → ground metres</text>
+  <text x="196" y="160" class="t">3 track (Kalman filter)</text>
+  <text x="196" y="182" class="t">4 policy: what to send</text>
+  <text x="196" y="204" class="t">5 crop + compress tiles</text>
+  <text x="196" y="226" class="t">6 packetise, wait for ACK</text>
+
+  <rect x="30" y="174" width="120" height="70" rx="8" class="box"/>
+  <text x="90" y="204" text-anchor="middle" class="tb">LoRa TX</text>
+  <text x="90" y="223" text-anchor="middle" class="tm">SX1262, 923 MHz</text>
+
+  <rect x="560" y="174" width="120" height="70" rx="8" class="box"/>
+  <text x="620" y="204" text-anchor="middle" class="tb">LoRa RX</text>
+  <text x="620" y="223" text-anchor="middle" class="tm">SX1262, 923 MHz</text>
+
+  <rect x="560" y="64" width="120" height="70" rx="8" class="box"/>
+  <text x="620" y="94" text-anchor="middle" class="tb">ESP32</text>
+  <text x="620" y="113" text-anchor="middle" class="tm">forward + ACK</text>
+
+  <rect x="720" y="64" width="230" height="180" rx="8" class="box"/>
+  <text x="835" y="90" text-anchor="middle" class="tb">Laptop</text>
+  <text x="736" y="116" class="t">decode packets</text>
+  <text x="736" y="138" class="t">rebuild person pictures</text>
+  <text x="736" y="160" class="t">positions + velocity log</text>
+  <text x="736" y="182" class="t">YOLO second opinion</text>
+  <text x="736" y="204" class="t">session record / replay</text>
+
+  <path d="M150 99 H178" class="ln" marker-end="url(#a)"/>
+  <text x="154" y="92" class="tm">DVP</text>
+  <path d="M180 220 H152" class="ln" marker-end="url(#a)"/>
+  <text x="156" y="236" class="tm">SPI</text>
+  <path d="M80 244 V292 H600 V248" class="lnd" marker-end="url(#a)"/>
+  <text x="250" y="286" class="tm">LoRa radio: packets ≤ 255 B, SF7, 125 kHz, km range</text>
+  <path d="M640 244 V318 H100 V248" class="lng dash" marker-end="url(#a)"/>
+  <text x="250" y="336" class="tm">ACK back: which tiles arrived + RSSI / SNR</text>
+  <path d="M620 174 V136" class="ln" marker-end="url(#a)"/>
+  <text x="626" y="158" class="tm">SPI</text>
+  <path d="M680 99 H718" class="ln" marker-end="url(#a)"/>
+  <text x="684" y="92" class="tm">USB</text>
+</svg>
+</div>
+<p class="caption">Figure 1. Two nodes and a laptop. Solid arrows: data flow. Dashed: the acknowledgement path back to the drone.</p>
+
+<div class="cards">
+  <div class="card"><div class="k">Picture per person</div><div class="v">300–760 B</div><div class="d">person ≈ 48 px tall, 2–4 LoRa packets</div></div>
+  <div class="card"><div class="k">Position update</div><div class="v">13 B</div><div class="d">46 ms on air at SF7</div></div>
+  <div class="card"><div class="k">Time a person stays in view</div><div class="v">≈ 2.3 s</div><div class="d">30 m altitude, 10 m/s</div></div>
+  <div class="card"><div class="k">Radio band</div><div class="v">920–925 MHz</div><div class="d">licence-exempt in Pakistan, ≤ 200 mW</div></div>
+</div>
+
+<table>
+  <tr><th>Link</th><th>From → to</th><th>Physical</th><th>What travels</th></tr>
+  <tr><td>Camera bus</td><td>Camera → ESP32-S3</td><td>8-bit parallel (DVP), XCLK 20 MHz, I²C (SCCB) for settings</td><td>640×480 RGB565 frames</td></tr>
+  <tr><td>Radio bus</td><td>ESP32 ↔ LoRa module</td><td>SPI (SCK, MISO, MOSI, NSS) + RESET, DIO1 interrupt, BUSY</td><td>Packets to send, received packets, RSSI/SNR</td></tr>
+  <tr><td>Air</td><td>Drone ↔ ground</td><td>LoRa, 923 MHz, BW 125 kHz, SF7, CR 4/5, sync word 0x12</td><td>HELLO, DETECT, HDR, ROI_INFO, ROI_TILE, LOST; ACK back</td></tr>
+  <tr><td>USB</td><td>Ground ESP32 → laptop</td><td>USB serial, 115,200 baud</td><td>One text line per packet</td></tr>
+</table>
+
+<!-- ============================================================ 2 -->
+<h2 id="camera"><span class="num">2</span>ESP32 camera module <span class="tag drone">drone</span></h2>
+<p>The camera board is the brain of the drone node. It does not stream video: it decides, frame by frame, what is worth the radio's very limited capacity.</p>
+
+<h3 id="camera-hw">Hardware options</h3>
+<table>
+  <tr><th>Board</th><th>Chip</th><th>Camera</th><th>Neural detector?</th><th>Firmware build</th></tr>
+  <tr><td><strong>Freenove ESP32-S3 WROOM CAM</strong> (recommended)</td><td>ESP32-S3, 8 MB PSRAM, vector instructions for AI</td><td>OV2640</td><td>Yes</td><td><code>sender_freenove_s3</code>, <code>_espdl</code>, <code>_sarmodel</code></td></tr>
+  <tr><td>Seeed XIAO ESP32-S3 Sense</td><td>ESP32-S3, 8 MB PSRAM</td><td>OV3660 or OV5640 (new units)</td><td>Yes</td><td><code>sender_xiao_s3</code></td></tr>
+  <tr><td>AI-Thinker ESP32-CAM</td><td>Original ESP32, 4 MB PSRAM</td><td>OV2640</td><td><strong>No</strong>: colour finder only</td><td><code>sender_ai_thinker</code></td></tr>
+</table>
+<table>
+  <tr><th>Camera</th><th>Native resolution</th><th>Field of view (stock lens)</th><th>Measured on ESP32-S3 (JPEG)</th></tr>
+  <tr><td>OV2640</td><td>1600×1200</td><td>66.5° (≈ 55° horizontal)</td><td>VGA 12.5–25 fps, UXGA 6–12.5 fps</td></tr>
+  <tr><td>OV5640</td><td>2592×1944</td><td>68° diagonal, 55° horizontal</td><td>1600×1200 at 25 fps (Espressif)</td></tr>
+</table>
+<p><strong>Ground resolution</strong> = 2 · altitude · tan(HFOV/2) / image width. At VGA (640 px) this is 3.3 cm/px at 20 m and 4.9 cm/px at 30 m. A person (≈ 0.5 × 1.7 m) is then roughly 10–35 px tall. At QVGA (320 px) they would be too small to detect.</p>
+
+<h3>Wiring: SX1262 module to the Freenove ESP32-S3 <span class="tag warn">suggested pins</span></h3>
+<table>
+  <tr><th>Module pin</th><th>ESP32-S3 GPIO</th><th>Purpose</th></tr>
+  <tr><td>VCC / GND</td><td>3.3 V / GND</td><td>Power (never 5 V)</td></tr>
+  <tr><td>SCK / MISO / MOSI</td><td>21 / 14 / 47</td><td>SPI data bus</td></tr>
+  <tr><td>NSS (CS)</td><td>41</td><td>Chip select</td></tr>
+  <tr><td>RESET</td><td>42</td><td>Radio reset</td></tr>
+  <tr><td>DIO1</td><td>2</td><td>Interrupt: packet sent / received</td></tr>
+  <tr><td>BUSY</td><td>1</td><td>SX1262 busy flag</td></tr>
+</table>
+<p class="meta">All pins live in <code>firmware/include/board_config.h</code>. Camera pins follow the board's standard map. Attach the antenna before powering the radio.</p>
+
+<h3>Firmware modules</h3>
+<table>
+  <tr><th>File</th><th>Job</th></tr>
+  <tr><td><code>src/sender/main.cpp</code></td><td>Main loop: capture → detect → ground positions → policy → send; ACK handling and resends</td></tr>
+  <tr><td><code>src/sender/camera.cpp</code></td><td>Starts the camera in RGB565, VGA when PSRAM is present, 2 frame buffers</td></tr>
+  <tr><td><code>src/sender/detector_*.cpp</code></td><td>One detector per build: colour finder (default), ESP-DL model (<code>_espdl</code>, <code>_sarmodel</code>), centre box (link test)</td></tr>
+  <tr><td><code>src/sender/roi_codec.cpp</code></td><td>Crops and scales a person, cuts 32×32 tiles, JPEG-encodes each, strips the header</td></tr>
+  <tr><td><code>src/sender/pose.h</code></td><td>Drone altitude, heading and position (fixed values until a GPS is wired)</td></tr>
+  <tr><td><code>lib/sar_policy/</code></td><td>Tracker + send-once policy (C++ copy of the tested Python version)</td></tr>
+  <tr><td><code>lib/vision/</code></td><td>Tile planning, box merging, colour-contrast finder</td></tr>
+  <tr><td><code>lib/lora_link/</code></td><td>Radio wrapper over RadioLib 7.x (SX1262 / SX1276 / SX1278)</td></tr>
+</table>
+
+<h3 id="camera-pipeline">Per-frame pipeline</h3>
+<ol>
+  <li><strong>Capture</strong> one 640×480 RGB565 frame from PSRAM (newest frame only).</li>
+  <li><strong>Detect.</strong> The ESP32-S3 neural build runs the model on 4 overlapping 352×272 tiles (≈ 125 ms each) and merges duplicate boxes. The default build runs the colour finder instead (section 7). Each box gets 15% extra context around it.</li>
+  <li><strong>Image → ground.</strong> The box centre's offset from the image centre (in pixels × ground resolution) is rotated by the drone heading and added to the drone's position. The result is metres east/north of the mission origin.</li>
+  <li><strong>Track.</strong> Each person is a constant-velocity Kalman filter (state: east, north, v<sub>east</sub>, v<sub>north</sub>). New detections are matched to tracks within a 5 m gate; a track dropped after 6 frames without a match becomes "lost". Because positions are already on the ground, the drone's own motion is removed: the velocity is the person's own.</li>
+  <li><strong>Policy</strong> decides DETECT / ROI / LOST actions (below).</li>
+  <li><strong>Crop</strong> the ROIs the policy asked for while the frame is still held, then release the frame.</li>
+  <li><strong>Send</strong> actions in order: metadata first, then pictures, then LOST.</li>
+</ol>
+
+<h3 id="camera-policy">Send-once policy</h3>
+<div class="figure">
+<svg viewBox="0 0 980 230" role="img" aria-label="Policy state machine">
+  <defs><marker id="b" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="currentColor" style="color:var(--muted)"/></marker></defs>
+  <rect x="20" y="80" width="150" height="64" rx="32" class="box"/><text x="95" y="108" text-anchor="middle" class="tb">Candidate</text><text x="95" y="127" text-anchor="middle" class="tm">nothing sent</text>
+  <rect x="270" y="80" width="170" height="64" rx="32" class="boxd"/><text x="355" y="108" text-anchor="middle" class="tb">Confirmed</text><text x="355" y="127" text-anchor="middle" class="tm">DETECT + picture sent</text>
+  <rect x="540" y="80" width="170" height="64" rx="32" class="boxg"/><text x="625" y="108" text-anchor="middle" class="tb">Picture ACKed</text><text x="625" y="127" text-anchor="middle" class="tm">updates only</text>
+  <rect x="810" y="80" width="150" height="64" rx="32" class="box"/><text x="885" y="108" text-anchor="middle" class="tb">Lost</text><text x="885" y="127" text-anchor="middle" class="tm">LOST sent once</text>
+  <path d="M170 112 H268" class="ln" marker-end="url(#b)"/><text x="176" y="100" class="tm">1 frame ≥ 0.6, or</text><text x="176" y="160" class="tm">3 of 5 frames ≥ 0.4</text>
+  <path d="M440 112 H538" class="ln" marker-end="url(#b)"/><text x="452" y="100" class="tm">all tiles ACKed</text>
+  <path d="M710 112 H808" class="ln" marker-end="url(#b)"/><text x="716" y="100" class="tm">unseen 6 frames</text>
+  <path d="M355 80 C 355 20, 420 20, 420 78" class="ln" marker-end="url(#b)"/><text x="300" y="22" class="tm">no ACK in 1.5 s → resend (max 3)</text>
+  <path d="M625 144 C 625 205, 400 205, 380 146" class="ln dash" marker-end="url(#b)"/><text x="420" y="222" class="tm">much better view (conf +0.15 or 2× size) → send again</text>
+  <path d="M625 80 C 625 30, 690 30, 690 78" class="ln" marker-end="url(#b)"/><text x="640" y="22" class="tm">DETECT every 6 frames</text>
+</svg>
+</div>
+<p class="caption">Figure 2. Per-person policy (<code>lib/sar_policy</code>, <code>sim/policy.py</code>). Single low-confidence frames never cause a transmission; confirmed people are never silently dropped.</p>
+<table>
+  <tr><th>Rule</th><th>Value</th><th>Why</th></tr>
+  <tr><td>Confirm</td><td>1 frame ≥ 0.6 or 3 of last 5 ≥ 0.4</td><td>A real person persists across overlapping frames; noise does not</td></tr>
+  <tr><td>Metadata update</td><td>every 6 frames, all visible people in one packet</td><td>Keeps the ground informed for 46 ms per update</td></tr>
+  <tr><td>Picture resend</td><td>missing tiles only, up to 2 extra rounds; whole picture again after 1.5 s without ACK, max 3 times</td><td>Delivery is guaranteed without flooding the channel</td></tr>
+  <tr><td>Better view</td><td>confidence +0.15 or box 2× larger</td><td>Rescuers get the clearest picture</td></tr>
+  <tr><td>Picture quality</td><td>JPEG q40 if ground SNR ≥ 5 dB, q30 if ≥ 0 dB, else q20</td><td>Weaker link → fewer bytes</td></tr>
+</table>
+
+<h3 id="camera-codec">Picture compression</h3>
+<ol>
+  <li>Scale the crop so the person is <strong>48 px tall</strong> (never enlarge). The benchmark showed this keeps 92% detectability within 600 bytes.</li>
+  <li>Pad it to whole <strong>32×32 tiles</strong> (max 32 tiles) with grey.</li>
+  <li>JPEG-encode <strong>each tile on its own</strong> with the ESP32's built-in encoder (<code>fmt2jpg</code>), so a lost packet costs one tile only.</li>
+  <li><strong>Strip the header.</strong> The JPEG header (quantisation and Huffman tables, about 600 bytes) is identical for every 32×32 tile at one quality. It is sent once in HDR packets; every tile then carries only its compressed data (end-of-image marker also removed).</li>
+  <li>If any tile is larger than 250 bytes, re-encode at 5 points lower quality.</li>
+</ol>
+<table>
+  <tr><th>Person 48 px tall (≈ 31×59 px crop)</th><th class="r">Bytes for SSIM ≥ 0.90</th><th class="r">Air time at SF7</th></tr>
+  <tr><td>Ordinary JPEG</td><td class="r">1,383</td><td class="r">2.2 s</td></tr>
+  <tr><td><strong>Header-stripped 32×32 tiles (ours)</strong></td><td class="r"><strong>764</strong></td><td class="r"><strong>1.25 s</strong></td></tr>
+  <tr><td>WebP (no ESP32 encoder)</td><td class="r">535</td><td class="r">0.88 s</td></tr>
+</table>
+
+<!-- ============================================================ 3 -->
+<h2 id="tx"><span class="num">3</span>LoRa transmitter <span class="tag drone">drone</span></h2>
+<p>A Semtech <strong>SX1262</strong> module on the drone's SPI bus, driven by RadioLib 7.x. SX1276 (RFM95) and Ra-02 (SX1278, 433 MHz) modules work by changing one line in <code>board_config.h</code>.</p>
+<table>
+  <tr><th>Setting</th><th>Value</th><th>Note</th></tr>
+  <tr><td>Frequency</td><td>923.0 MHz</td><td>920–925 MHz is licence-exempt in Pakistan (PTA SRD/IoT framework v1.4)</td></tr>
+  <tr><td>Bandwidth</td><td>125 kHz</td><td></td></tr>
+  <tr><td>Spreading factor</td><td>7</td><td>Fastest; ≈ 5.5 kbps raw. SF12 reaches further but is ≈ 23× slower</td></tr>
+  <tr><td>Coding rate</td><td>4/5</td><td></td></tr>
+  <tr><td>Power</td><td>17 dBm (50 mW)</td><td>Legal limit 200 mW ERP (1 W under the academic test exemption)</td></tr>
+  <tr><td>Sync word</td><td>0x12</td><td>Private network: ignores LoRaWAN traffic</td></tr>
+  <tr><td>Preamble / CRC</td><td>8 symbols / on</td><td>The radio's own CRC drops corrupted packets</td></tr>
+</table>
+<p><strong>Air time</strong> (SX1276 datasheet §4.1.1.7): T<sub>sym</sub> = 2<sup>SF</sup>/BW; T<sub>packet</sub> = (n<sub>preamble</sub> + 4.25)·T<sub>sym</sub> + [8 + max(⌈(8·PL − 4·SF + 28 + 16)/(4·(SF − 2·DE))⌉·(CR + 4), 0)]·T<sub>sym</sub>. Implemented in <code>sim/lora_phy.py</code>; the radio library reports the same.</p>
+<table>
+  <tr><th>Payload</th><th class="r">SF7</th><th class="r">SF9</th><th class="r">SF12</th></tr>
+  <tr><td>13 B (one DETECT)</td><td class="r">46 ms</td><td class="r">165 ms</td><td class="r">1,155 ms</td></tr>
+  <tr><td>255 B (full tile packet)</td><td class="r">400 ms</td><td class="r">1,250 ms</td><td class="r">9,019 ms</td></tr>
+</table>
+
+<h3 id="tx-packets">Packet format (<code>protocol/SPEC.md</code>)</h3>
+<p>Every packet starts with a 2-byte header. All numbers are big-endian. LoRa already carries the length and a CRC, so packets do not repeat them.</p>
+<table class="bits">
+  <tr><th colspan="3">Byte 0</th><th>Byte 1</th></tr>
+  <tr><td>bits 7–5<br><strong>type</strong></td><td>bit 4<br><strong>ack_req</strong></td><td>bits 3–0<br><strong>node id</strong></td><td>bits 7–0<br><strong>sequence no.</strong></td></tr>
+</table>
+<table>
+  <tr><th>Type</th><th>Direction</th><th>Body</th><th class="r">Total</th></tr>
+  <tr><td>0 HELLO</td><td>drone → ground</td><td>origin lat/lon (×10⁷, int32 each), SF, frame width/8, height/8. Retried until ACKed</td><td class="r">13 B</td></tr>
+  <tr><td>1 DETECT</td><td>drone → ground</td><td>time (0.1 s) + per person 9 B: track id, class·confidence (4+4 bits), east/north (0.5 m, int16), v<sub>e</sub>/v<sub>n</sub> (0.1 m/s, int8), width/height (0.25 m, 4+4 bits). Up to 27 people</td><td class="r">4 + 9n B</td></tr>
+  <tr><td>6 HDR</td><td>drone → ground</td><td>quality, tile w/h, mode, part, number of parts, header bytes (≤ 247). Each part ACKed</td><td class="r">≤ 255 B</td></tr>
+  <tr><td>2 ROI_INFO</td><td>drone → ground</td><td>track, picture id, width, height, tile size, codec, quality, number of tiles. Repeated every resend round</td><td class="r">12 B</td></tr>
+  <tr><td>3 ROI_TILE</td><td>drone → ground</td><td>track, picture id, tile index, compressed tile data (≤ 250 B)</td><td class="r">≤ 255 B</td></tr>
+  <tr><td>4 ACK</td><td>ground → drone</td><td>acknowledged seq, track, picture id, 32-bit "tiles received" bitmap, RSSI (−dBm), SNR (dB×4)</td><td class="r">11 B</td></tr>
+  <tr><td>5 LOST</td><td>drone → ground</td><td>track, last east/north, time</td><td class="r">9 B</td></tr>
+</table>
+<p class="meta">The Python (<code>packets.py</code>) and C (<code>packets.h</code>) encoders are tested to produce identical bytes.</p>
+
+<!-- ============================================================ 4 -->
+<h2 id="rx"><span class="num">4</span>LoRa receiver <span class="tag ground">ground</span></h2>
+<p>A second ESP32 board with the same LoRa module and the same settings, plugged into the laptop by USB (<code>src/receiver/main.cpp</code>). It is deliberately simple. It does no decoding; it does three things:</p>
+<ol>
+  <li><strong>Forward</strong> every packet to the laptop as one text line: <code>PKT &lt;RSSI dBm&gt; &lt;SNR dB&gt; &lt;packet bytes in hex&gt;</code>, for example <code>PKT -97.5 6.25 310904d2…</code>.</li>
+  <li><strong>Track tiles.</strong> It keeps a 32-bit bitmap of which tiles of the current picture arrived. The picture identity is taken from each tile's own header, so a lost ROI_INFO can never mix two pictures' bitmaps.</li>
+  <li><strong>Acknowledge at once.</strong> When a packet has <code>ack_req</code> set, the receiver waits 5 ms and replies with an 11-byte ACK: the bitmap plus the RSSI and SNR it just measured. The drone resends only the missing tiles and adapts quality to the SNR. The whole round trip is ≈ 50 ms against a 1.5 s timeout.</li>
+</ol>
+
+<!-- ============================================================ 5 -->
+<h2 id="sequence"><span class="num">5</span>One person, end to end</h2>
+<div class="figure">
+<svg viewBox="0 0 980 560" role="img" aria-label="Sequence diagram of one person being reported">
+  <defs><marker id="c" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="currentColor" style="color:var(--muted)"/></marker></defs>
+  <rect x="60" y="10" width="180" height="40" rx="8" class="boxd"/><text x="150" y="35" text-anchor="middle" class="tb">Drone (camera + TX)</text>
+  <rect x="400" y="10" width="180" height="40" rx="8" class="boxg"/><text x="490" y="35" text-anchor="middle" class="tb">Ground receiver</text>
+  <rect x="740" y="10" width="180" height="40" rx="8" class="box"/><text x="830" y="35" text-anchor="middle" class="tb">Laptop</text>
+  <line x1="150" y1="50" x2="150" y2="550" class="life"/><line x1="490" y1="50" x2="490" y2="550" class="life"/><line x1="830" y1="50" x2="830" y2="550" class="life"/>
+
+  <text x="160" y="80" class="tm">frames 1–3: person seen at 0.45, 0.48, 0.52 → confirmed</text>
+  <path d="M150 100 H488" class="lnd" marker-end="url(#c)"/><text x="170" y="94" class="t">DETECT (13 B, 46 ms)</text>
+  <path d="M490 108 H828" class="ln" marker-end="url(#c)"/><text x="600" y="102" class="tm">PKT line</text>
+  <path d="M150 140 H488" class="lnd" marker-end="url(#c)"/><text x="170" y="134" class="t">HDR part 1/3 (ack_req)</text>
+  <path d="M488 156 H152" class="lng dash" marker-end="url(#c)"/><text x="300" y="170" class="tm">ACK</text>
+  <text x="170" y="190" class="tm">… parts 2 and 3 the same (first picture at this quality only)</text>
+  <path d="M150 220 H488" class="lnd" marker-end="url(#c)"/><text x="170" y="214" class="t">ROI_INFO (32×64, 2 tiles, q30)</text>
+  <path d="M150 256 H488" class="lnd" marker-end="url(#c)"/><text x="170" y="250" class="t">TILE 0</text>
+  <path d="M150 292 H418" class="lnd dash"/><text x="170" y="286" class="t">TILE 1 (ack_req) — lost in the air</text>
+  <text x="430" y="292" class="tb" fill="currentColor" style="fill:var(--warn)">✕</text>
+  <text x="160" y="320" class="tm">no ACK within 1.5 s → next round</text>
+  <path d="M150 346 H488" class="lnd" marker-end="url(#c)"/><text x="170" y="340" class="t">ROI_INFO again, TILE 1 (ack_req)</text>
+  <path d="M488 366 H152" class="lng dash" marker-end="url(#c)"/><text x="230" y="382" class="tm">ACK bitmap 0b11 + RSSI −97 dBm, SNR 6 dB</text>
+  <path d="M490 360 H828" class="ln" marker-end="url(#c)"/><text x="560" y="354" class="tm">tiles + cached header</text>
+  <text x="680" y="400" class="t">picture rebuilt → PNG, YOLO check</text>
+  <text x="160" y="420" class="tm">policy: picture ACKed → no more pixels for this person</text>
+  <path d="M150 450 H488" class="lnd" marker-end="url(#c)"/><text x="170" y="444" class="t">DETECT update (every 6 frames)</text>
+  <path d="M490 458 H828" class="ln" marker-end="url(#c)"/><text x="600" y="452" class="tm">position, velocity → CSV</text>
+  <path d="M150 510 H488" class="lnd" marker-end="url(#c)"/><text x="170" y="504" class="t">LOST (left view, last position)</text>
+  <path d="M490 518 H828" class="ln" marker-end="url(#c)"/>
+</svg>
+</div>
+<p class="caption">Figure 3. Including a lost tile and its selective resend. Times assume SF7; one 48 px person costs about 0.6–1.25 s of air time once, then 46 ms per update.</p>
+
+<!-- ============================================================ 6 -->
+<h2 id="laptop"><span class="num">6</span>Laptop ground station <span class="tag ground">ground</span></h2>
+<p><code>ground/ground_station.py</code> (Python 3, Pillow, pyserial; Ultralytics only for the YOLO check).</p>
+<pre>python ground_station.py --port COM5                               # live from the receiver
+python ground_station.py --port COM5 --verify ..\sim\yolo11n.pt    # + YOLO second opinion
+python ground_station.py --replay out\session.log                  # replay without hardware</pre>
+<table>
+  <tr><th>Step</th><th>Detail</th></tr>
+  <tr><td>Read</td><td>Parses each <code>PKT</code> line; malformed lines are skipped, not fatal</td></tr>
+  <tr><td>Headers</td><td>Reassembles HDR parts per (quality, tile size); saves them in <code>out/headers/</code> so a restart still decodes</td></tr>
+  <tr><td>Pictures</td><td>Buffers tiles per (track, picture), even before their ROI_INFO arrives; ignores repeated ROI_INFO. Each tile = saved header + tile data + end marker → JPEG decode → pasted in place; missing or undecodable tiles stay grey</td></tr>
+  <tr><td>Outputs</td><td><code>roi_t&lt;track&gt;_r&lt;id&gt;.png</code> (+ 4× enlarged copy), <code>detections.csv</code> (time, track, confidence, east/north, velocity, size, RSSI, SNR), <code>rois.csv</code> (picture size, quality, missing tiles, YOLO confidence), <code>session.log</code></td></tr>
+  <tr><td>Second opinion</td><td>With <code>--verify</code>, YOLO looks at each rebuilt picture (enlarged to 256 px tall) and records its person confidence</td></tr>
+  <tr><td>Map</td><td>Positions are metres east/north of the HELLO origin (GPS); with velocity, rescuers can forecast where a drifting person will be</td></tr>
+</table>
+
+<!-- ============================================================ 7 -->
+<h2 id="detection"><span class="num">7</span>Detection models: what runs where</h2>
+<div class="note">Full YOLO is too slow for the drone's chip: YOLO11n takes about 1 s per frame at 320 px and 4 s at 640 px on an ESP32-S3 (Espressif's figures). A person stays in view for only about 2.3 s. So detection is split between a small model on the drone and the full model on the laptop.</div>
+<table>
+  <tr><th>Where</th><th>Model</th><th>Size / input</th><th>Speed</th><th>Role</th></tr>
+  <tr><td><span class="tag drone">ESP32-S3</span></td><td><strong>ESPDet-Pico</strong>, 1 class "person", int8, trained by us on aerial data (<code>_sarmodel</code> build)</td><td>0.36 M parameters, 224×224</td><td>126 ms per tile on S3 (51 ms on P4); 4 tiles ≈ 0.5 s per frame</td><td>Find people; choose what to crop and send</td></tr>
+  <tr><td><span class="tag drone">ESP32-S3</span></td><td>Espressif <code>pedestrian_detect</code> (<code>_espdl</code> build)</td><td>224×224</td><td>113 ms + 12 ms pre/post per tile</td><td>Placeholder only: trained on street-level photos</td></tr>
+  <tr><td><span class="tag drone">any board</span></td><td><strong>Colour-contrast finder</strong> (default; the only option on AI-Thinker)</td><td>no network</td><td>simple arithmetic per 8×8 cell (on-board time not yet measured)</td><td>Propose candidates for YOLO to confirm on the ground</td></tr>
+  <tr><td><span class="tag ground">laptop</span></td><td><strong>YOLO11n</strong>, fine-tuned on aerial rescue data</td><td>2.6 M parameters, 640 px</td><td>fast on a PC</td><td>Second opinion on every picture; simulation</td></tr>
+</table>
+<h3>Why tiles</h3>
+<p>The model input is 224×224. Shrinking a whole 640×480 frame to that size would reduce a 15-pixel person to about 5 pixels. Instead the frame is cut into 4 overlapping 352×272 tiles (at least 32 px overlap). Each tile is run separately, and boxes found twice in an overlap are merged by non-maximum suppression (IoU &gt; 0.5).</p>
+<h3>How the colour finder works</h3>
+<ol>
+  <li>Split the frame into 8×8-pixel cells (80×60 cells at VGA) and take each cell's mean colour.</li>
+  <li>The frame's typical colour is the <strong>median</strong> of all cells. In a flood that is water, mud or roofs.</li>
+  <li>A cell is "unusual" if any colour channel differs from that median by 60 or more (out of 255).</li>
+  <li>Join neighbouring unusual cells into regions. Drop regions wider or taller than a quarter of the frame (roofs, boats).</li>
+  <li>Report each remaining region with confidence 0.30–0.55. It never reaches 0.6, so the policy needs 3 sightings in 5 frames before anything is sent, and YOLO on the laptop checks the picture.</li>
+</ol>
+<p class="meta">Uses ≈ 48 KB of RAM. It finds brightly coloured things (clothes, life jackets), not only people: that is why the ground check exists.</p>
+
+<!-- ============================================================ 8 -->
+<h2 id="data"><span class="num">8</span>Datasets and training</h2>
+<h3>What we have used so far <span class="tag done">done</span></h3>
+<div class="note">No model has been trained on rescue data yet. Everything so far used ready-made weights and public images, listed here exactly.</div>
+<table>
+  <tr><th>Item</th><th>Used for</th></tr>
+  <tr><td><strong>YOLO11n</strong>, Ultralytics' standard COCO-trained weights (class 0 = person), unmodified</td><td>Finding people in test photos; checking whether a person is still detectable after compression; the laptop's <code>--verify</code> check until our fine-tuned model exists</td></tr>
+  <tr><td><strong>15 COCO val2017 photos</strong> containing people (public, images.cocodataset.org) → 12 person crops</td><td>Compression benchmark. Each crop was rescaled so the person is 24, 48 or 96 px tall, to imitate aerial views</td></tr>
+  <tr><td><strong>Simulated flood area</strong>: 200×200 m, 8 people (30% drifting), statistical detector (detects 80% of visible people, 0.03 false alarms per frame)</td><td>Comparing sending strategies at 1–15 km before any hardware</td></tr>
+</table>
+<h3>Training data for the two person models <span class="tag warn">next</span></h3>
+<table>
+  <tr><th>Dataset</th><th>Content</th><th>Licence</th><th>Role</th></tr>
+  <tr><td><strong>HERIDAL</strong></td><td>1,647 aerial images (1,546 train / 101 test), 4000×3000, 3,229 people ≈ 60 px wide, flown at 40–65 m</td><td>CC BY 3.0 (Zenodo copy)</td><td>Main training and test set</td></tr>
+  <tr><td><strong>SARD</strong></td><td>1,981 drone-video frames, 6,532 people; actors standing, sitting, lying, injured</td><td>CC BY 4.0 (IEEE DataPort, login)</td><td>Training; poses of injured people</td></tr>
+  <tr><td><strong>AFO</strong></td><td>3,647 images of people and objects floating in water</td><td>CC BY-NC-SA 3.0 (non-commercial)</td><td>Flood / water fine-tuning</td></tr>
+  <tr><td><strong>SeaDronesSee</strong></td><td>&gt; 54,000 frames of people in open water, 5–260 m altitude</td><td>CC0 1.0</td><td>Water fine-tuning</td></tr>
+  <tr><td>VisDrone</td><td>General drone imagery</td><td>—</td><td>Optional pre-training</td></tr>
+</table>
+<h3>Training pipeline</h3>
+<ol>
+  <li><code>detector/prepare_dataset.py</code> converts the datasets' VOC labels into YOLO format. It cuts the 4000×3000 images into 1024 px tiles with 256 px overlap, keeping boxes ≥ 60% visible and 20% of empty tiles as negatives.</li>
+  <li><strong>Laptop model:</strong> <code>detector/train.py</code> fine-tunes YOLO11n (640 px, 100 epochs, single class, augmentation: mosaic, scale, flips, ±10° rotation). GPU or Google Colab needed.</li>
+  <li><strong>Drone model:</strong> <code>detector/make_onboard_model.py</code> runs Espressif's esp-detection pipeline: train ESPDet-Pico at 224×224 → export ONNX → quantise to int8 with 200 calibration tiles → generate the ESP-DL component → copy it to <code>firmware/components/sarperson_detect</code>. Then flash the <code>sender_freenove_s3_sarmodel</code> build.</li>
+</ol>
+<p><strong>Reference results to beat</strong> (published): YOLOv8n fine-tuned reaches 86.8 mAP50 on SARD and 62.9–70.5 on HERIDAL. Without fine-tuning it gets only 35.9 on SARD.</p>
+
+<!-- ============================================================ 9 -->
+<h2 id="testing"><span class="num">9</span>Testing</h2>
+<h3>Done <span class="tag done">done</span></h3>
+<table>
+  <tr><th>Test</th><th>What it checks</th><th>Result</th></tr>
+  <tr><td>Automated software tests (57)</td><td>Protocol 15 · codecs, airtime, channel, tracker and policy 24 · ground station 11 · dataset tools 5 · ESP32 C++ code on the PC 2 (35 internal checks)</td><td>All pass. The C++ ↔ Python byte check found a real ACK-length bug, now fixed</td></tr>
+  <tr><td>Code review</td><td>Independent review of firmware, protocol, ground station</td><td>10 issues found, all fixed (e.g. a lost ROI_INFO could make a missing picture look delivered)</td></tr>
+  <tr><td>Firmware builds</td><td>Sender + receiver for Freenove S3, XIAO S3, AI-Thinker</td><td>All 6 compile; 9–13% of flash, ≈ 25% of RAM (sender)</td></tr>
+  <tr><td>Compression benchmark</td><td>6 codecs × 10 qualities × 12 crops × 3 sizes: bytes, PSNR, SSIM, YOLO still detects person</td><td>Our tiles: 45–78% fewer bytes than JPEG for small people; one lost packet: SSIM 0.61 (ours) vs 0.06 (single JPEG)</td></tr>
+  <tr><td>Simulation</td><td>Our policy vs full frames, picture-per-detection, naive send-once; 1–15 km; 10 runs each</td><td>Ours: every person reported with picture, 0 false reports, 1.1–1.6 kB of pixels per person</td></tr>
+</table>
+<table>
+  <tr><th>Simulation at 15 km (SNR ≈ −8 dB)</th><th class="r">People reported</th><th class="r">With picture</th><th class="r">Air time</th><th class="r">False reports</th></tr>
+  <tr><td>Full frame every 2 s</td><td class="r">0%</td><td class="r">0%</td><td class="r">1,966 s</td><td class="r">0</td></tr>
+  <tr><td>Picture on every detection</td><td class="r">100%</td><td class="r">6%</td><td class="r">83 s</td><td class="r">3</td></tr>
+  <tr><td>Naive send-once, no ACK</td><td class="r">46%</td><td class="r">0%</td><td class="r">12 s</td><td class="r">2</td></tr>
+  <tr><td><strong>Ours</strong></td><td class="r"><strong>100%</strong></td><td class="r"><strong>100%</strong></td><td class="r">63 s</td><td class="r"><strong>0</strong></td></tr>
+</table>
+<h3>Planned</h3>
+<table>
+  <tr><th>Test</th><th>Setup</th><th>Measure</th><th>Pass when</th></tr>
+  <tr><td>Bench link</td><td>Two boards on a table, centre-box detector</td><td>Pictures rebuild; real air time vs formula; ACK round trip</td><td>Picture complete, air time within 5% of formula</td></tr>
+  <tr><td>Range</td><td>Receiver fixed; sender at 0.5, 1, 2 km (line of sight, raised)</td><td>RSSI, SNR, packet loss per SF</td><td>Data replaces the simulation's assumed radio model</td></tr>
+  <tr><td>Laptop detector</td><td>HERIDAL test set (101 images), SARD test split</td><td>Recall, precision, mAP50</td><td>Recall ≥ published YOLOv8n (≈ 54–63% on HERIDAL)</td></tr>
+  <tr><td>Drone detector</td><td>Same test sets, int8 model on PC, then on the board</td><td>mAP50 drop after quantisation; ms per tile</td><td>Drop ≤ 3 points; ≤ 150 ms per tile on S3</td></tr>
+  <tr><td>Colour finder</td><td>Board footage of people on grass, water, mud</td><td>Candidates per frame; people found; false candidates removed by YOLO</td><td>Every person found within 5 frames</td></tr>
+  <tr><td>Field demo</td><td>Camera on a pole or drone at 15–30 m; person in bright jacket below</td><td>Time to first report; location error; picture quality</td><td>Report within 3 s; position within 5 m</td></tr>
+</table>
+
+<!-- ============================================================ 10 -->
+<h2 id="open"><span class="num">10</span>Assumptions and open items</h2>
+<table>
+  <tr><th>Item</th><th>Current assumption</th><th>Resolved by</th></tr>
+  <tr><td>Hardware</td><td>ESP32-S3 camera board + SX1262 at 923 MHz</td><td>Team confirms what is available</td></tr>
+  <tr><td>Drone position</td><td>Fixed 30 m altitude, heading north, placeholder origin</td><td>Wiring a GPS / using the flight controller</td></tr>
+  <tr><td>Spreading factor</td><td>Fixed SF7 on air; the drone computes the best SF from each ACK but does not switch yet</td><td>Coordinated SF switch on both nodes</td></tr>
+  <tr><td>Radio range</td><td>Simulated: path-loss exponent 2.5, 10 dB extra losses</td><td>Range test</td></tr>
+  <tr><td>Detection while sending</td><td>One loop: no new frames during a 1–3 s picture transmission</td><td>Moving the radio to the second CPU core</td></tr>
+  <tr><td>On-board neural builds</td><td>Written; not yet compiled (PC memory) and the aerial model is not trained</td><td>Retry build; GPU training</td></tr>
+  <tr><td>Regulation</td><td>PTA SRD rules; academic test exemption for km range</td><td>Written confirmation from PTA; CAA rules for flights</td></tr>
+</table>
+<p class="meta">Sources for every external figure: <code>docs/02-sources-verified.md</code>. Compression: <code>docs/03-compression-benchmark.md</code>. Related work: <code>docs/04-related-work.md</code>. Simulation: <code>docs/05</code> and <code>docs/07</code>. Build status: <code>docs/06-build-plan.md</code>.</p>
+</main>
+</div>
+<script>
+  const btn = document.getElementById('theme');
+  btn.addEventListener('click', () => {
+    const root = document.documentElement;
+    const dark = root.dataset.theme ? root.dataset.theme === 'dark' : matchMedia('(prefers-color-scheme: dark)').matches;
+    root.dataset.theme = dark ? 'light' : 'dark';
+  });
+</script>
+</body>
+</html>

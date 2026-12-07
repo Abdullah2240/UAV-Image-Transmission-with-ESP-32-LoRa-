@@ -1,0 +1,256 @@
+"""Ground station: reads the receiver node's serial output, rebuilds ROI images, logs detections.
+
+Usage:
+  python ground_station.py --port COM5            # live, from the receiver board
+  python ground_station.py --replay session.log   # replay a recorded session
+Output goes to ground/out/: roi_t<track>_r<roi>.png (x4 enlarged copy too), detections.csv, session.log
+"""
+from __future__ import annotations
+
+import argparse
+import csv
+import io
+import struct
+import sys
+import time
+from pathlib import Path
+
+from PIL import Image
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "protocol"))
+import packets as P  # noqa: E402
+
+GREY = (128, 128, 128)
+EOI = b"\xff\xd9"
+
+
+def parse_line(line: str):
+    """Packet lines (protocol/LINE.md) -> (rssi, snr, packet); other lines -> None. Bad packets raise ValueError.
+
+    'PKT <rssi> <snr> <hex>' comes from a ground receiver; 'TX <hex>' comes straight from the drone (wired test).
+    """
+    parts = line.strip().split()
+    if len(parts) == 4 and parts[0] == "PKT":
+        rssi, snr, hexdata = float(parts[1]), float(parts[2]), parts[3]
+    elif len(parts) == 2 and parts[0] == "TX":
+        rssi, snr, hexdata = 0.0, 0.0, parts[1]
+    else:
+        return None
+    try:
+        return rssi, snr, P.decode(bytes.fromhex(hexdata))
+    except struct.error as e:  # wrong body length (truncated line, foreign LoRa packet)
+        raise ValueError(str(e)) from e
+
+
+class Acker:
+    """Answers ack requests exactly like the ground receiver firmware (wired test mode, --direct)."""
+
+    def __init__(self):
+        self.track, self.roi, self.bitmap, self.seq = 0xFF, 0xFF, 0, 0
+
+    def _select(self, track: int, roi: int) -> None:
+        if (track, roi) != (self.track, self.roi):
+            self.track, self.roi, self.bitmap = track, roi, 0
+
+    def handle(self, p, rssi: float, snr: float) -> bytes | None:
+        """Returns the encoded ACK to send back, or None."""
+        if isinstance(p, P.RoiInfo):
+            self._select(p.track, p.roi)
+        elif isinstance(p, P.RoiTile) and p.index < 32:
+            self._select(p.track, p.roi)
+            self.bitmap |= 1 << p.index
+        if not p.ack_req:
+            return None
+        tile = isinstance(p, P.RoiTile)
+        ack = P.Ack(node=0, seq=self.seq, ack_req=False, acked_seq=p.seq,
+                    track=self.track if tile else 0xFF, roi=self.roi if tile else 0xFF,
+                    bitmap=self.bitmap if tile else 0, rssi_dbm=round(rssi), snr_db=snr)
+        self.seq = (self.seq + 1) & 0xFF
+        return P.encode(ack)
+
+
+class GroundStation:
+    def __init__(self, out_dir: Path, verifier=None):
+        """verifier: optional callable(PIL.Image) -> person confidence, run on every rebuilt ROI."""
+        self.out = Path(out_dir)
+        self.verifier = verifier
+        self.out.mkdir(parents=True, exist_ok=True)
+        self._hdr_dir = self.out / "headers"
+        self._hdr_dir.mkdir(exist_ok=True)
+        self.headers: dict[tuple, bytes] = {}
+        for f in self._hdr_dir.glob("q*_*x*_m*.bin"):  # headers survive a restart of this script
+            q, size, m = f.stem.split("_")
+            tw, th = size.split("x")
+            self.headers[(int(q[1:]), int(tw), int(th), int(m[1:]))] = f.read_bytes()
+        self._hdr_parts: dict[tuple, dict[int, bytes]] = {}
+        self.infos: dict[tuple, P.RoiInfo] = {}
+        self.buffers: dict[tuple, dict[int, bytes]] = {}  # tiles per (track, roi), kept even without ROI_INFO
+        self.current: tuple | None = None
+        self.done: set[tuple] = set()
+        self.last_missing: list[int] = []
+        self.last_path: Path | None = None
+        self.origin: tuple[float, float] | None = None
+        self._det = self.out / "detections.csv"
+        if not self._det.exists():
+            self._det.write_text("t_s,track,class,conf,east_m,north_m,vx,vy,w_m,h_m,rssi_dbm,snr_db\n")
+        self._rois = self.out / "rois.csv"
+        if not self._rois.exists():
+            self._rois.write_text("track,roi,w,h,quality,n_tiles,missing,ground_conf\n")
+
+    def _complete(self, key) -> bool:
+        info = self.infos.get(key)
+        return info is not None and len(self.buffers.get(key, {})) >= info.n_tiles
+
+    def handle(self, p, rssi: float, snr: float) -> None:
+        if isinstance(p, P.Hello):
+            self.origin = (p.lat, p.lon)
+            print(f"HELLO node {p.node}: origin {p.lat:.6f},{p.lon:.6f} SF{p.sf} frame {p.frame_w}x{p.frame_h}")
+        elif isinstance(p, P.Hdr):
+            key = (p.quality, p.tile_w, p.tile_h, p.mode)
+            parts = self._hdr_parts.setdefault(key, {})
+            parts[p.part] = p.data
+            if len(parts) == p.n_parts and key not in self.headers:
+                self.headers[key] = b"".join(parts[i] for i in range(p.n_parts))
+                (self._hdr_dir / f"q{key[0]}_{key[1]}x{key[2]}_m{key[3]}.bin").write_bytes(self.headers[key])
+                print(f"HDR cached q={p.quality} {p.tile_w}x{p.tile_h} ({len(self.headers[key])} B)")
+        elif isinstance(p, P.RoiInfo):
+            key = (p.track, p.roi)
+            if key == self.current or key in self.done:
+                return  # repeated in a resend round
+            self.finish_roi()
+            self.infos[key], self.current = p, key
+            if self._complete(key):
+                self.finish_roi()
+        elif isinstance(p, P.RoiTile):
+            key = (p.track, p.roi)
+            if key in self.done:
+                return
+            self.buffers.setdefault(key, {})[p.index] = p.data
+            if key == self.current and self._complete(key):
+                self.finish_roi()
+        elif isinstance(p, P.Detect):
+            with open(self._det, "a", newline="") as f:
+                w = csv.writer(f)
+                for q in p.people:
+                    w.writerow([p.t_s, q.track, q.cls, round(q.conf, 3), q.east_m, q.north_m, q.vx, q.vy, q.w_m, q.h_m,
+                                rssi, snr])
+                    print(f"DETECT t={p.t_s:.1f}s track {q.track} conf {q.conf:.2f} at E{q.east_m:+.1f} N{q.north_m:+.1f} m "
+                          f"(rssi {rssi:.0f} dBm, snr {snr:.1f} dB)")
+        elif isinstance(p, P.Lost):
+            print(f"LOST track {p.track} last at E{p.east_m:+.1f} N{p.north_m:+.1f} m")
+
+    def finish_roi(self) -> Path | None:
+        """Renders the current ROI (missing or undecodable tiles grey) and saves it. Returns the newest PNG path."""
+        if self.current is None:
+            return self.last_path
+        key, self.current = self.current, None
+        r = self.infos.pop(key)
+        tiles = self.buffers.pop(key, {})
+        self.done.add(key)
+        hdr = self.headers.get((r.quality, r.tile, r.tile, 0))
+        canvas = Image.new("RGB", (r.w, r.h), GREY)
+        cols = r.w // r.tile
+        self.last_missing = []
+        for i in range(r.n_tiles):
+            body = tiles.get(i)
+            if body is None or hdr is None:
+                self.last_missing.append(i)
+                continue
+            try:
+                tile = Image.open(io.BytesIO(hdr + body + EOI))
+                tile.load()
+            except OSError:  # corrupted tile data
+                self.last_missing.append(i)
+                continue
+            canvas.paste(tile.convert("RGB"), ((i % cols) * r.tile, (i // cols) * r.tile))
+        path = self.out / f"roi_t{r.track}_r{r.roi}.png"
+        canvas.save(path)
+        canvas.resize((r.w * 4, r.h * 4), Image.NEAREST).save(self.out / f"roi_t{r.track}_r{r.roi}_x4.png")
+        note = "no header yet" if hdr is None else f"missing tiles {self.last_missing}" if self.last_missing else "complete"
+        conf = self.verifier(canvas) if self.verifier else float("nan")
+        if self.verifier:
+            note += f", ground detector person conf {conf:.2f}"
+        with open(self._rois, "a", newline="") as f:
+            csv.writer(f).writerow([r.track, r.roi, r.w, r.h, r.quality, r.n_tiles, len(self.last_missing), f"{conf:.3f}"])
+        print(f"ROI track {r.track} roi {r.roi}: {r.w}x{r.h}, {r.n_tiles} tiles, q={r.quality} -> {path.name} ({note})")
+        self.last_path = path
+        return path
+
+
+def yolo_verifier(weights: str):
+    """Second opinion on the ground: person confidence of a YOLO model on the rebuilt ROI."""
+    from ultralytics import YOLO
+
+    model = YOLO(weights)
+
+    def check(img: Image.Image) -> float:
+        s = 256 / img.height
+        up = img.resize((max(1, round(img.width * s)), 256), Image.BICUBIC)
+        canvas = Image.new("RGB", (max(320, up.width), 320), (114, 114, 114))
+        canvas.paste(up, ((canvas.width - up.width) // 2, 32))
+        r = model.predict(canvas, imgsz=320, conf=0.01, classes=[0], verbose=False)[0]
+        return float(r.boxes.conf.max()) if len(r.boxes) else 0.0
+
+    return check
+
+
+def _open_serial(port: str, baud: int):
+    import serial  # pyserial
+
+    return serial.Serial(port, baud, timeout=1)
+
+
+def _lines(ser):
+    while True:
+        raw = ser.readline()
+        if raw:
+            yield raw.decode(errors="replace")
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    src = ap.add_mutually_exclusive_group(required=True)
+    src.add_argument("--port", help="ground receiver's serial port (PKT lines)")
+    src.add_argument("--direct", metavar="PORT", help="wired test: drone's serial port (TX lines); this script answers ACKs")
+    src.add_argument("--replay", type=Path)
+    ap.add_argument("--baud", type=int, default=115200)
+    ap.add_argument("--out", type=Path, default=Path(__file__).resolve().parent / "out")
+    ap.add_argument("--verify", metavar="WEIGHTS",
+                    help="run a YOLO model (yolo11n.pt or detector/runs/.../best.pt) on each rebuilt ROI")
+    a = ap.parse_args()
+    st = GroundStation(a.out, yolo_verifier(a.verify) if a.verify else None)
+    ser = _open_serial(a.port or a.direct, a.baud) if (a.port or a.direct) else None
+    lines = _lines(ser) if ser else a.replay.open(encoding="utf8")
+    acker = Acker() if a.direct else None
+    log = (a.out / "session.log").open("a", encoding="utf8") if ser else None
+    try:
+        for line in lines:
+            if log:
+                log.write(line if line.endswith("\n") else line + "\n")
+                log.flush()
+            try:
+                parsed = parse_line(line)
+            except ValueError as e:
+                print(f"bad packet: {e}: {line.strip()[:80]}")
+                continue
+            if parsed is None:
+                if line.strip():
+                    print(f"[node] {line.strip()}")
+                continue
+            rssi, snr, pkt = parsed
+            if acker:
+                reply = acker.handle(pkt, rssi, snr)
+                if reply:  # answer first: the drone is waiting
+                    ser.write(f"RX {rssi:.1f} {snr:.2f} {reply.hex()}\n".encode())
+            st.handle(pkt, rssi, snr)
+    except KeyboardInterrupt:
+        pass
+    finally:
+        st.finish_roi()
+        if log:
+            log.close()
+        print(time.strftime("stopped %H:%M:%S"))
+
+
+if __name__ == "__main__":
+    main()

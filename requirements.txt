@@ -1,0 +1,17 @@
+# Simulation, benchmarks, ground station, detector scripts, tests
+numpy==2.5.4
+pillow==13.0.0
+scipy==1.18.1
+scikit-image==0.26.0
+matplotlib==3.11.2
+PyWavelets==1.10.0
+opencv-python-headless==5.1.0.95
+pyserial==3.5
+pytest==9.2.0
+pypdf==7.2.0
+# YOLO (CPU build of torch: pip install torch torchvision --index-url https://download.pytorch.org/whl/cpu)
+ultralytics==8.4.226
+# Firmware build and the PC tests of the C++ code
+platformio==6.2.0
+intelhex==2.3.0
+ziglang==0.17.1

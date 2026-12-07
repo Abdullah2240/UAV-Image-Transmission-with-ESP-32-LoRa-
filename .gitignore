@@ -1,0 +1,28 @@
+# Python
+__pycache__/
+*.pyc
+.pytest_cache/
+sim/.venv/
+
+# Build outputs and logs
+.pio/
+firmware/.pio/
+firmware/build*.log
+sim/results_run.log
+
+# Large or downloaded data, model weights
+sim/data/
+detector/data/
+detector/runs/
+*.pt
+*.onnx
+*.espdl
+
+# Runtime output
+ground/out/
+
+# Local tool files
+.claude/
+.playwright-mcp/
+CLAUDE-changelog.md
+**/CLAUDE-changelog.md

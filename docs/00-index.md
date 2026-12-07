@@ -1,0 +1,37 @@
+# Research pack — Task-Aware Selective Image Transmission over LoRa (flood search-and-rescue)
+
+As of 2026-12-03. Start here.
+
+## Decisions for the professor
+
+| # | Decision | Recommendation | Evidence |
+|---|---|---|---|
+| 1 | Person detector | **Two models.** Ground/PC: YOLO11n fine-tuned on SARD + HERIDAL (+ AFO for water). Drone: a small single-class ESPDet-Pico (224 px, int8) **retrained by us on the same aerial data** (`detector/train_onboard.md`), run on 4 tiles per frame. Espressif's ready-made model is street-level only. AI-Thinker boards cannot run a neural network: they use a colour-contrast finder, checked by YOLO on the ground | YOLOv8n reaches 86.8 mAP50 on SARD but only 63–70 on HERIDAL. Full YOLO11n takes 1–4 s per frame on ESP32: too slow to run live (doc 02 B, C) |
+| 2 | Compression | Stripped-header JPEG tiles (B3), ROI scaled so the person is about 48 px tall. WebP is the stretch goal | 45–78% fewer bytes than plain JPEG for small crops; survives packet loss (doc 03) |
+| 3 | Sending policy | Each person's image sent once; after that, 13-byte position and velocity updates; detections gated by confidence across frames; ACKs feed the measured signal strength back to the drone | Simulation: 100% recall with images at 1–15 km and 0 false reports, using 5–6× fewer pixel bytes than sending on every detection (doc 07) |
+| 4 | Radio band | 920–925 MHz (AS923-1). Licence-exempt in Pakistan at ≤ 200 mW ERP, or 1 W under the academic test exemption. No legal duty cycle; we self-limit to 10% | PTA SRD/IoT framework v1.4 (doc 02 E) |
+| 5 | Camera / resolution | Detect on VGA frames; crop the ROI from a higher-resolution frame; fly at 20–30 m | Ground resolution: 3.3–4.9 cm/px at VGA (doc 02 A) |
+| 6 | Hardware | **ESP32-S3 camera board** + SX1262 module (team to confirm). An AI-Thinker ESP32-CAM works for the radio link and the colour finder, but cannot run the neural detector | doc 06, `detector/train_onboard.md` |
+
+## Documents
+
+| Doc | Contents |
+|---|---|
+| [01-research-brief.md](01-research-brief.md) | Concept, tiered sending, packet format, send-once logic (corrected after the source audit) |
+| [02-sources-verified.md](02-sources-verified.md) | Facts checked against opened sources: cameras, detectors, ESP32 speeds, datasets, Pakistan LoRa rules, audit of doc 01 |
+| [03-compression-benchmark.md](03-compression-benchmark.md) | Measured: bytes, SSIM, detectability and airtime for 6 codecs on person crops |
+| [04-related-work.md](04-related-work.md) | 12 papers + survey; what our method adds |
+| [05-simulation-design.md](05-simulation-design.md) | Python simulation: data, drone-pass model, tracker, channel, metrics, baselines |
+| [06-build-plan.md](06-build-plan.md) | Phases, folder layout, hardware trade-offs, decisions log |
+| [07-simulation-results.md](07-simulation-results.md) | First simulation: our policy vs 3 baselines at 1–15 km |
+
+## Code
+
+| Path | Contents |
+|---|---|
+| `protocol/` | Packet format: `SPEC.md`, Python `packets.py` (tested), C `packets.h` |
+| `sim/` | Codecs, LoRa airtime, compression benchmark, tracker, send-once policy, link model, end-to-end simulation (tested) |
+| `firmware/` | ESP32 sender (drone: camera → detector → tracker/policy → ROI tiles → LoRa) and receiver (ground: LoRa → USB + ACKs); PlatformIO, board set per env; on-board ESP-DL detector env |
+| `ground/` | PC ground station: rebuilds ROI images, logs detections, optional YOLO second opinion on each image (tested) |
+| `detector/` | YOLO fine-tuning: dataset tiling (tested), training + ONNX export scripts |
+| `firmware/lib/sar_policy` | The tracker + send-once policy in C++ for the ESP32, tested on the PC against the same scenarios as the Python version |

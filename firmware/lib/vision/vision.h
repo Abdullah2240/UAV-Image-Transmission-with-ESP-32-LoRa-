@@ -1,0 +1,35 @@
+// Detection helpers that need no neural network and no Arduino: unit-tested on the PC (firmware/test_host).
+//  - Tiling: people seen from 20-40 m are only 10-35 px tall in a VGA frame, too small once a whole frame is
+//    shrunk to a 224 px model input. Running the model on overlapping tiles keeps them large enough.
+//  - Colour-contrast finder: a cheap candidate detector for boards that cannot run a neural network
+//    (AI-Thinker ESP32-CAM). In floods, people and life jackets stand out in colour against water and mud.
+//    It only proposes candidates (confidence <= 0.55): the policy needs them in 3 of 5 frames, and the ground
+//    station's YOLO checks every picture (ground_station.py --verify).
+#pragma once
+#include <stdint.h>
+
+namespace vision {
+
+struct Box {
+  int x, y, w, h;
+  float conf;
+};
+
+// Evenly spaced tile origins covering `length` with tiles of `tile` px overlapping by at least `min_overlap` px.
+int tile_starts(int length, int tile, int min_overlap, int* out, int max_out);
+
+// Non-maximum suppression: drops boxes overlapping a higher-confidence box by IoU > iou_thr. Returns new count.
+int merge_boxes(Box* boxes, int n, float iou_thr = 0.5f);
+
+struct SaliencyConfig {
+  int cell = 8;               // px per grid cell
+  int threshold = 60;         // colour distance (0-255 per channel, max over channels) from the frame background
+  int min_cells = 1;          // smallest candidate, in cells
+  float max_frac = 0.25f;     // reject regions wider/taller than this fraction of the frame (roofs, boats)
+};
+
+// Finds compact regions whose colour differs strongly from the frame's typical (median) colour.
+// rgb565be: camera frame, RGB565 big-endian (esp32-camera order). Returns candidates, highest confidence first.
+int saliency_detect(const uint8_t* rgb565be, int width, int height, const SaliencyConfig& cfg, Box* out, int max_out);
+
+}  // namespace vision

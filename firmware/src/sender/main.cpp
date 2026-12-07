@@ -1,0 +1,235 @@
+// Drone node. Every frame: detect people -> ground positions -> tracker + send-once policy (lib/sar_policy, the
+// algorithm from docs/01 section 6, simulated in docs/07) -> DETECT metadata, ROI pixels (once per person, ACKed,
+// missing tiles resent), LOST. ROI quality follows the SNR the ground reports in each ACK.
+#include <Arduino.h>
+#include <math.h>
+
+#include "board_config.h"
+#include "camera.h"
+#include "detector.h"
+#include "lora_link.h"
+#include "packets.h"
+#include "pose.h"
+#include "roi_codec.h"
+#include "sar_policy.h"
+
+#define MAX_FRAME_DETS 8
+#define HDR_MAX 1024
+#define MIN_QUALITY 5
+
+static uint8_t seq = 0;
+static uint8_t roi_id = 0;
+static uint8_t roi_quality = 30;
+static bool hdr_known[101] = {false};  // per quality: ground already has the JPEG header
+static uint8_t pkt[PKT_MAX_PAYLOAD];
+static uint8_t tiles[ROI_MAX_TILES][PKT_MAX_TILE_DATA];
+static size_t tile_len[ROI_MAX_TILES];
+static uint32_t airtime_ms_total = 0;
+static sar::Policy policy;
+
+static void send(size_t len, const char* what) {
+  if (len == 0) {
+    Serial.printf("encode failed: %s\n", what);
+    return;
+  }
+  uint32_t t = link_airtime_us(len) / 1000;
+  int16_t st = link_send(pkt, len);
+  airtime_ms_total += t;
+  Serial.printf("-> %-8s %3u B %4lu ms st=%d\n", what, (unsigned)len, (unsigned long)t, st);  // not "TX": see LINE.md
+  seq++;
+}
+
+// Waits for the ACK of packet ack_seq. For tile ACKs pass the ROI's track/roi: an ACK about another ROI is ignored.
+// Use 0xFF/0xFF for packets that are not tiles.
+static bool wait_ack(uint8_t ack_seq, PktAck* a, uint8_t track = 0xFF, uint8_t roi = 0xFF) {
+  uint8_t rx[PKT_MAX_PAYLOAD];
+  RxInfo info;
+  uint32_t t0 = millis();
+  while (millis() - t0 < ACK_TIMEOUT_MS) {
+    int16_t n = link_wait(rx, sizeof(rx), &info, ACK_TIMEOUT_MS - (millis() - t0));
+    if (n == 0) return false;  // timeout
+    if (n < 0) continue;       // CRC/header error from noise: keep listening
+    if (pkt_parse_ack(rx, (size_t)n, a) && a->acked_seq == ack_seq && a->track == track && a->roi == roi) {
+      Serial.printf("ACK seq=%u bitmap=%08lx ground rssi=%d snr=%.2f (recommended SF%d)\n", ack_seq,
+                    (unsigned long)a->bitmap, a->rssi_dbm, a->snr_db, sar::choose_sf(a->snr_db));
+      return true;
+    }
+  }
+  return false;
+}
+
+// Sends the JPEG header in parts, each ACKed (up to 3 tries). Returns true when the ground has every part.
+static bool send_header(uint8_t q, const uint8_t* hdr, size_t hdr_len) {
+  uint8_t parts = (hdr_len + PKT_MAX_HDR_DATA - 1) / PKT_MAX_HDR_DATA;
+  for (uint8_t p = 0; p < parts; p++) {
+    size_t off = (size_t)p * PKT_MAX_HDR_DATA;
+    size_t n = hdr_len - off < PKT_MAX_HDR_DATA ? hdr_len - off : PKT_MAX_HDR_DATA;
+    bool ok = false;
+    for (int attempt = 0; attempt < 3 && !ok; attempt++) {
+      uint8_t ack_seq = seq;
+      send(pkt_hdr(pkt, NODE_ID, seq, true, q, ROI_TILE, ROI_TILE, 0, p, parts, hdr + off, n), "HDR");
+      PktAck a;
+      ok = wait_ack(ack_seq, &a);
+    }
+    if (!ok) return false;
+  }
+  return true;
+}
+
+static uint8_t encode_roi(const Roi& r, uint8_t q, uint8_t* hdr, size_t* hdr_len) {
+  for (; q >= MIN_QUALITY; q -= 5) {
+    bool ok = true;
+    for (int i = 0; i < roi_tiles(r) && ok; i++) {
+      tile_len[i] = roi_encode_tile(r, i, q, tiles[i], PKT_MAX_TILE_DATA, i == 0 ? hdr : nullptr, HDR_MAX, hdr_len);
+      ok = tile_len[i] > 0;
+    }
+    if (ok) return q;
+  }
+  return 0;
+}
+
+// Sends one ROI; returns true when the ground confirmed every tile.
+static bool send_roi(const Roi& r, uint8_t track) {
+  static uint8_t hdr[HDR_MAX];
+  size_t hdr_len = 0;
+  uint8_t q = encode_roi(r, roi_quality, hdr, &hdr_len);
+  if (!q) {
+    Serial.println("ROI encode failed");
+    return false;
+  }
+  int n = roi_tiles(r);
+  size_t bytes = 0;
+  for (int i = 0; i < n; i++) bytes += tile_len[i];
+  Serial.printf("ROI track %u: %ux%u, %d tiles, q=%u, %u B\n", track, r.w, r.h, n, q, (unsigned)bytes);
+  if (!hdr_known[q]) hdr_known[q] = send_header(q, hdr, hdr_len);
+
+  uint32_t missing = n >= 32 ? 0xFFFFFFFFu : ((1u << n) - 1);
+  for (int round = 0; round <= MAX_RESEND_ROUNDS && missing; round++) {
+    int last = -1;
+    for (int i = 0; i < n; i++)
+      if (missing >> i & 1) last = i;
+    // ROI_INFO again every round: if it was lost, the ground still learns the ROI's size and quality.
+    send(pkt_roi_info(pkt, NODE_ID, seq, track, roi_id, r.w, r.h, ROI_TILE, 0, q, (uint8_t)n), "ROI_INFO");
+    uint8_t ack_seq = 0;
+    for (int i = 0; i < n; i++) {
+      if (!(missing >> i & 1)) continue;
+      if (i == last) ack_seq = seq;
+      send(pkt_roi_tile(pkt, NODE_ID, seq, i == last, track, roi_id, (uint8_t)i, tiles[i], tile_len[i]), "TILE");
+    }
+    PktAck a;
+    if (!wait_ack(ack_seq, &a, track, roi_id)) continue;
+    missing &= ~a.bitmap;
+    roi_quality = a.snr_db >= 5 ? 40 : a.snr_db >= 0 ? 30 : 20;  // weaker link -> fewer bytes
+  }
+  Serial.printf("ROI %u %s, airtime so far %lu ms\n", roi_id, missing ? "INCOMPLETE" : "complete",
+                (unsigned long)airtime_ms_total);
+  roi_id++;
+  return missing == 0;
+}
+
+static const sar::Track* find_track(uint8_t id) {
+  for (int i = 0; i < policy.tracker().count(); i++)
+    if (policy.tracker().at(i).id == id) return &policy.tracker().at(i);
+  return nullptr;
+}
+
+void setup() {
+  Serial.begin(115200);
+  delay(1500);
+  Serial.println("\n== sender (drone) ==");
+  esp_err_t ce = camera_begin();
+  Serial.printf("camera: %s\n", ce == ESP_OK ? "ok" : esp_err_to_name(ce));
+  int16_t rs = link_begin();
+  Serial.printf("radio: %d (0 = ok) @ %.1f MHz SF%d\n", rs, LORA_FREQ_MHZ, LORA_SF);
+  if (ce != ESP_OK || rs != 0) {
+    Serial.println("init failed, check board_config.h pins");
+    while (true) delay(1000);
+  }
+  camera_fb_t* fb = esp_camera_fb_get();
+  uint16_t fw = fb ? fb->width : 0, fh = fb ? fb->height : 0;
+  if (fb) esp_camera_fb_return(fb);
+  for (int attempt = 0; attempt < 5; attempt++) {
+    uint8_t ack_seq = seq;
+    send(pkt_hello(pkt, NODE_ID, seq, HOME_LAT, HOME_LON, LORA_SF, fw, fh), "HELLO");
+    PktAck a;
+    if (wait_ack(ack_seq, &a)) break;
+    Serial.println("no ACK for HELLO (is the ground node on?), retrying");
+  }
+}
+
+void loop() {
+  camera_fb_t* fb = esp_camera_fb_get();
+  if (!fb) {
+    Serial.println("capture failed");
+    delay(100);
+    return;
+  }
+  float t = millis() / 1000.0f;
+  Detection det[MAX_FRAME_DETS];
+  int nd = detect_people(fb, det, MAX_FRAME_DETS);
+
+  // Image boxes -> ground positions (camera pointing down, rotated by heading).
+  Pose pose = get_pose();
+  float gsd = 2.0f * pose.alt_m * tanf(POSE_HFOV_DEG * 0.5f * (float)M_PI / 180.0f) / fb->width;
+  float hs = sinf(pose.heading_deg * (float)M_PI / 180.0f), hc = cosf(pose.heading_deg * (float)M_PI / 180.0f);
+  sar::Detection sd[MAX_FRAME_DETS];
+  for (int i = 0; i < nd; i++) {
+    float right = ((det[i].x + det[i].w / 2.0f) - fb->width / 2.0f) * gsd;
+    float up = (fb->height / 2.0f - (det[i].y + det[i].h / 2.0f)) * gsd;
+    sd[i] = {};
+    sd[i].east_m = pose.east_m + right * hc + up * hs;
+    sd[i].north_m = pose.north_m - right * hs + up * hc;
+    sd[i].conf = det[i].conf;
+    sd[i].size_m = det[i].h * gsd;
+    sd[i].frame_box[0] = (int16_t)det[i].x;
+    sd[i].frame_box[1] = (int16_t)det[i].y;
+    sd[i].frame_box[2] = (int16_t)det[i].w;
+    sd[i].frame_box[3] = (int16_t)det[i].h;
+  }
+
+  sar::Action acts[MAX_FRAME_DETS + 2];
+  int na = policy.step(t, sd, nd, acts, MAX_FRAME_DETS + 2);
+
+  // Crop every ROI the policy asked for while the frame is still held.
+  Roi rois[MAX_FRAME_DETS + 2] = {};
+  bool have_roi[MAX_FRAME_DETS + 2] = {};
+  for (int i = 0; i < na; i++) {
+    if (acts[i].kind != sar::ActionKind::ROI) continue;
+    Detection d = {(uint16_t)acts[i].det.frame_box[0], (uint16_t)acts[i].det.frame_box[1],
+                   (uint16_t)acts[i].det.frame_box[2], (uint16_t)acts[i].det.frame_box[3], acts[i].det.conf};
+    have_roi[i] = roi_extract(fb, d, &rois[i]);
+  }
+  esp_camera_fb_return(fb);
+
+  for (int i = 0; i < na; i++) {
+    const sar::Action& a = acts[i];
+    if (a.kind == sar::ActionKind::DETECT) {
+      PktPerson p[PKT_MAX_PEOPLE];
+      size_t np = 0;
+      for (int k = 0; k < a.n_ids && np < PKT_MAX_PEOPLE; k++) {
+        const sar::Track* tr = find_track(a.ids[k]);
+        if (!tr) continue;
+        p[np] = {};
+        p[np].track = tr->id;
+        p[np].conf = tr->confs[tr->n_confs - 1];
+        p[np].east_m = tr->x[0];
+        p[np].north_m = tr->x[1];
+        p[np].vx = tr->x[2];
+        p[np].vy = tr->x[3];
+        p[np].w_m = tr->last_det.size_m * 0.4f;
+        p[np].h_m = tr->last_det.size_m;
+        np++;
+      }
+      if (np) send(pkt_detect(pkt, NODE_ID, seq, false, t, p, np), "DETECT");
+    } else if (a.kind == sar::ActionKind::ROI) {
+      if (have_roi[i]) {
+        bool complete = send_roi(rois[i], a.ids[0]);
+        policy.on_roi_sent(a.ids[0], millis() / 1000.0f);  // ACK timer starts when sending really ended
+        if (complete) policy.on_roi_acked(a.ids[0]);
+        roi_free(&rois[i]);
+      }
+    } else {
+      send(pkt_lost(pkt, NODE_ID, seq, a.ids[0], a.det.east_m, a.det.north_m, t), "LOST");
+    }
+  }
+}
