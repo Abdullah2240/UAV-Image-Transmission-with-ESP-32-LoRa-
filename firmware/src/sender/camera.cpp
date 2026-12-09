@@ -3,6 +3,7 @@
 #include <Arduino.h>
 
 #include "board_config.h"
+#include "img_converters.h"
 
 esp_err_t camera_begin() {
   camera_config_t c = {};
@@ -22,19 +23,58 @@ esp_err_t camera_begin() {
   c.pin_vsync = CAM_VSYNC;
   c.pin_href = CAM_HREF;
   c.pin_pclk = CAM_PCLK;
-  c.xclk_freq_hz = 20000000;
+  c.xclk_freq_hz = 10000000;  // 10 MHz: less heat than 20 MHz, still well above the frame rate we need
   c.ledc_timer = LEDC_TIMER_0;
   c.ledc_channel = LEDC_CHANNEL_0;
-  c.pixel_format = PIXFORMAT_RGB565;
+  c.pixel_format = PIXFORMAT_JPEG;
+  c.jpeg_quality = 10;  // high quality: this JPEG is only decoded on the board, never sent
   c.grab_mode = CAMERA_GRAB_LATEST;
   if (psramFound()) {
     c.frame_size = FRAMESIZE_VGA;
     c.fb_location = CAMERA_FB_IN_PSRAM;
-    c.fb_count = 2;
+    c.fb_count = 1;
   } else {
     c.frame_size = FRAMESIZE_QVGA;
     c.fb_location = CAMERA_FB_IN_DRAM;
     c.fb_count = 1;
   }
-  return esp_camera_init(&c);
+  esp_err_t err = esp_camera_init(&c);
+  if (err != ESP_OK) return err;
+  // Let auto-exposure / white balance settle: the first frames after power-up are dark and striped.
+  uint32_t t0 = millis();
+  while (millis() - t0 < 1500) {
+    camera_fb_t* fb = esp_camera_fb_get();
+    if (fb) esp_camera_fb_return(fb);
+  }
+  return ESP_OK;
+}
+
+camera_fb_t* camera_grab() {
+  static camera_fb_t rgb = {};
+  static uint8_t* pixels = nullptr;
+  static size_t capacity = 0;
+  camera_fb_t* jpg = esp_camera_fb_get();
+  if (!jpg) return nullptr;
+  size_t need = (size_t)jpg->width * jpg->height * 2;
+  if (need > capacity) {
+    free(pixels);
+    pixels = (uint8_t*)ps_malloc(need);
+    capacity = pixels ? need : 0;
+  }
+  bool ok = pixels && jpg2rgb565(jpg->buf, jpg->len, pixels, JPG_SCALE_NONE);
+  // jpg2rgb565 writes each pixel low byte first; the rest of the pipeline uses the camera's high-byte-first order.
+  if (ok)
+    for (size_t i = 0; i + 1 < need; i += 2) {
+      uint8_t t = pixels[i];
+      pixels[i] = pixels[i + 1];
+      pixels[i + 1] = t;
+    }
+  rgb.buf = pixels;
+  rgb.len = need;
+  rgb.width = jpg->width;
+  rgb.height = jpg->height;
+  rgb.format = PIXFORMAT_RGB565;
+  rgb.timestamp = jpg->timestamp;
+  esp_camera_fb_return(jpg);
+  return ok ? &rgb : nullptr;
 }

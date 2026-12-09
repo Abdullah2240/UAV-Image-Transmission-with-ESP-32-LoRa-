@@ -1,7 +1,7 @@
 // Default detector when no neural network is built in (all standard envs, incl. AI-Thinker ESP32-CAM):
 // colour-contrast candidates from lib/vision. Candidates have confidence <= 0.55, so the policy only reports a
 // "person" seen in 3 of 5 frames, and the ground station's YOLO (--verify) double-checks every picture sent.
-#if !defined(USE_ESPDL) && !defined(USE_STUB_DETECTOR)
+#if !defined(USE_ESPDL) && !defined(USE_STUB_DETECTOR) && !defined(USE_TFLM)
 #include "detector.h"
 #include "vision.h"
 

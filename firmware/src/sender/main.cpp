@@ -145,9 +145,9 @@ void setup() {
     Serial.println("init failed, check board_config.h pins");
     while (true) delay(1000);
   }
-  camera_fb_t* fb = esp_camera_fb_get();
+  camera_fb_t* fb = camera_grab();
   uint16_t fw = fb ? fb->width : 0, fh = fb ? fb->height : 0;
-  if (fb) esp_camera_fb_return(fb);
+  if (fb) camera_release(fb);
   for (int attempt = 0; attempt < 5; attempt++) {
     uint8_t ack_seq = seq;
     send(pkt_hello(pkt, NODE_ID, seq, HOME_LAT, HOME_LON, LORA_SF, fw, fh), "HELLO");
@@ -157,8 +157,14 @@ void setup() {
   }
 }
 
+#define FRAME_PERIOD_MS 250  // ~4 frames/s: a person stays in view > 2 s, and the board runs much cooler
+
 void loop() {
-  camera_fb_t* fb = esp_camera_fb_get();
+  static uint32_t last_frame = 0;
+  uint32_t wait = millis() - last_frame;
+  if (wait < FRAME_PERIOD_MS) delay(FRAME_PERIOD_MS - wait);
+  last_frame = millis();
+  camera_fb_t* fb = camera_grab();
   if (!fb) {
     Serial.println("capture failed");
     delay(100);
@@ -199,7 +205,7 @@ void loop() {
                    (uint16_t)acts[i].det.frame_box[2], (uint16_t)acts[i].det.frame_box[3], acts[i].det.conf};
     have_roi[i] = roi_extract(fb, d, &rois[i]);
   }
-  esp_camera_fb_return(fb);
+  camera_release(fb);
 
   for (int i = 0; i < na; i++) {
     const sar::Action& a = acts[i];
@@ -224,6 +230,31 @@ void loop() {
     } else if (a.kind == sar::ActionKind::ROI) {
       if (have_roi[i]) {
         bool complete = send_roi(rois[i], a.ids[0]);
+#ifdef USE_STUB_DETECTOR
+        // Snapshot mode: one picture per boot, then camera off + deep sleep so the sensor does not heat up.
+        // A reset (base board RTS / RESET button) takes the next picture.
+        {  // also send the full view once (wired test only), so the operator can see the framing
+          camera_fb_t* full = esp_camera_fb_get();
+          if (full) {
+            static const char hx[] = "0123456789abcdef";
+            Serial.print("JPG ");
+            for (size_t k = 0; k < full->len; k++) {
+              Serial.write(hx[full->buf[k] >> 4]);
+              Serial.write(hx[full->buf[k] & 0xF]);
+            }
+            Serial.println();
+            esp_camera_fb_return(full);
+          }
+        }
+        Serial.println("picture sent, camera off, sleeping");
+        Serial.flush();
+        esp_camera_deinit();
+        if (CAM_PWDN >= 0) {
+          pinMode(CAM_PWDN, OUTPUT);
+          digitalWrite(CAM_PWDN, HIGH);  // sensor power-down
+        }
+        esp_deep_sleep_start();
+#endif
         policy.on_roi_sent(a.ids[0], millis() / 1000.0f);  // ACK timer starts when sending really ended
         if (complete) policy.on_roi_acked(a.ids[0]);
         roi_free(&rois[i]);

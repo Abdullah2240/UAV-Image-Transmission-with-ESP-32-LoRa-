@@ -3,18 +3,20 @@
 //   uno_modem     AVR_MODEM     radio for the ESP32-CAM: "TX <hex>" lines in, "TXDONE"/"RX ..." lines out
 //                               (protocol/LINE.md) on SoftwareSerial D4 (RX) / D5 (TX), 38400 baud
 //   uno_receiver  AVR_RECEIVER  ground receiver on USB: "PKT <rssi> <snr> <hex>" lines + ACKs (like src/receiver)
-//   lg01_receiver AVR_RECEIVER + AVR_LG01: same, but lines go to the LG01's Linux side through the Bridge Console
+//   lg01_receiver AVR_RECEIVER + AVR_LG01: same; the lines go out on the MCU's serial port, which is wired to the
+//                 LG01's Linux side (/dev/ttyATH0). ground/ground_station.py --lg01 reads them over SSH.
+//                 (The Bridge/Console library was dropped: its service never passed our output through.)
+//   uno_ping / lg01_ping  AVR_PING: radio link test, sends a test DETECT every 2 s and reports the ACK + signal
 #include <Arduino.h>
-#include <RadioLib.h>
+#include <LoRa.h>  // sandeepmistry/arduino-LoRa: much smaller than RadioLib, fits the 32 KB Uno
 
 #include "packets.h"
 
-// ---- radio: both boards wire the SX127x as NSS D10, DIO0 D2, RESET D9 ----
+// ---- radio: both boards wire the SX127x as NSS D10, RESET D9, DIO0 D2 ----
+// Settings match the ESP32 side (RadioLib, board_config.h): same frequency, SF, BW, CR, sync word, CRC.
 #ifdef AVR_RADIO_SX1276  // 868/915 MHz shields (RFM95)
-SX1276 radio = new Module(10, 2, 9);
 #define AVR_FREQ_MHZ 923.0
 #else  // 433 MHz shields and the LG01-P 433 (RFM98 / SX1278)
-SX1278 radio = new Module(10, 2, 9);
 #define AVR_FREQ_MHZ 433.5
 #endif
 #define AVR_BW_KHZ 125.0
@@ -25,21 +27,14 @@ SX1278 radio = new Module(10, 2, 9);
 #define AVR_PREAMBLE 8
 
 // ---- output port ----
-#if defined(AVR_LG01)
-#include <Bridge.h>
-#include <Console.h>
-#define OUT Console
-#else
 #define OUT Serial
-#endif
 #ifdef AVR_MODEM
 #include <SoftwareSerial.h>
 SoftwareSerial host(4, 5);  // D4 <- ESP32-CAM GPIO14 (TX), D5 -> divider -> ESP32-CAM GPIO15 (RX)
 #endif
 
-static volatile bool rx_flag = false;
-static void on_dio0() { rx_flag = true; }
 static uint8_t buf[PKT_MAX_PAYLOAD];
+static int16_t radio_status = -1;
 
 static void print_hex(Print& p, const uint8_t* b, size_t n) {
   static const char hex[] = "0123456789abcdef";
@@ -49,29 +44,30 @@ static void print_hex(Print& p, const uint8_t* b, size_t n) {
   }
 }
 
+// Returns 0 on success (same convention as RadioLib status codes).
 static int16_t radio_tx(const uint8_t* b, size_t n) {
-  int16_t st = radio.transmit((uint8_t*)b, n);
-  rx_flag = false;
-  radio.startReceive();
-  return st;
+  LoRa.beginPacket();
+  LoRa.write(b, n);
+  int ok = LoRa.endPacket();  // blocks until sent
+
+  return ok ? 0 : -1;
 }
 
-// Returns packet length if one arrived (fills buf, rssi, snr), else 0.
+// Returns packet length if one arrived (fills buf, rssi, snr), else 0. CRC errors are dropped by the radio.
 static int16_t radio_rx(float& rssi, float& snr) {
-  if (!rx_flag) return 0;
-  rx_flag = false;
-  size_t n = radio.getPacketLength();
-  if (n > sizeof(buf)) n = sizeof(buf);
-  int16_t st = radio.readData(buf, n);
-  rssi = radio.getRSSI();
-  snr = radio.getSNR();
-  radio.startReceive();
-  return st == RADIOLIB_ERR_NONE ? (int16_t)n : 0;
+  int n = LoRa.parsePacket();
+  if (n <= 0) return 0;
+  int i = 0;
+  while (LoRa.available() && i < (int)sizeof(buf)) buf[i++] = (uint8_t)LoRa.read();
+  rssi = (float)LoRa.packetRssi();
+  snr = LoRa.packetSnr();
+  return (int16_t)i;
 }
 
 #ifdef AVR_MODEM
 // ---------------------------------------------------------------- modem: hex lines <-> radio
 static uint8_t txbuf[PKT_MAX_PAYLOAD];
+static uint16_t modem_sent = 0, modem_heard = 0;
 static size_t txlen = 0;
 static uint8_t state = 0;  // 0 'T', 1 'X', 2 ' ', 3 hex, 9 skip to end of line
 static int8_t hi = -1;
@@ -89,7 +85,8 @@ static void feed(char c) {  // decodes "TX <hex>\n" without buffering the text (
     if (state == 3 && txlen >= 2) {
       uint32_t t0 = micros();
       int16_t st = radio_tx(txbuf, txlen);
-      if (st == RADIOLIB_ERR_NONE) {
+      if (st == 0) {
+        modem_sent++;
         host.print(F("TXDONE "));
         host.println(micros() - t0);
       } else {
@@ -154,20 +151,71 @@ static void on_packet(size_t n, float rssi, float snr) {
 }
 #endif
 
+#ifdef AVR_PING
+// ---------------------------------------------------------------- link test: test DETECT every 2 s, expects an ACK
+static uint8_t ping_seq = 0;
+static uint16_t sent = 0, acked = 0;
+
+static void ping() {
+  PktPerson p = {1, 0, 0.9f, 10.0f, -5.0f, 0.0f, 0.0f, 0.5f, 1.75f};
+  uint8_t out[16];
+  uint8_t my_seq = ping_seq++;
+  size_t n = pkt_detect(out, 2, my_seq, true, millis() / 1000.0f, &p, 1);
+  radio_tx(out, n);
+  sent++;
+  uint32_t t0 = millis();
+  while (millis() - t0 < 1000) {
+    float rssi, snr;
+    int16_t m = radio_rx(rssi, snr);
+    PktAck a;
+    if (m > 0 && pkt_parse_ack(buf, (size_t)m, &a) && a.acked_seq == my_seq) {
+      acked++;
+      OUT.print(F("ping "));
+      OUT.print(my_seq);
+      OUT.print(F(" ACK  here rssi "));
+      OUT.print(rssi, 1);
+      OUT.print(F(" snr "));
+      OUT.print(snr, 2);
+      OUT.print(F(" | far side rssi "));
+      OUT.print(a.rssi_dbm);
+      OUT.print(F(" snr "));
+      OUT.print(a.snr_db, 2);
+      OUT.print(F(" | "));
+      OUT.print(acked);
+      OUT.print('/');
+      OUT.println(sent);
+      return;
+    }
+  }
+  OUT.print(F("ping "));
+  OUT.print(my_seq);
+  OUT.print(F(" no ACK | "));
+  OUT.print(acked);
+  OUT.print('/');
+  OUT.println(sent);
+}
+#endif
+
 void setup() {
-#if defined(AVR_LG01)
-  Bridge.begin(115200);
-  Console.begin();
+#ifdef AVR_LG01
+  Serial.begin(38400);  // to the LG01's Linux side: 16 MHz AVR makes 38400 almost exact (115200 is ~2% off: lost bytes)
 #else
   Serial.begin(115200);
 #endif
 #ifdef AVR_MODEM
   host.begin(38400);
 #endif
-  int16_t st = radio.begin(AVR_FREQ_MHZ, AVR_BW_KHZ, AVR_SF, AVR_CR, AVR_SYNC, AVR_POWER_DBM, AVR_PREAMBLE, 0);
-  if (st == RADIOLIB_ERR_NONE) st = radio.setCRC(true);
-  radio.setPacketReceivedAction(on_dio0);
-  radio.startReceive();
+  LoRa.setPins(10, 9, 2);
+  int16_t st = LoRa.begin((long)(AVR_FREQ_MHZ * 1e6)) ? 0 : -1;
+  radio_status = st;
+  LoRa.setSpreadingFactor(AVR_SF);
+  LoRa.setSignalBandwidth((long)(AVR_BW_KHZ * 1000));
+  LoRa.setCodingRate4(AVR_CR);
+  LoRa.setSyncWord(AVR_SYNC);
+  LoRa.setTxPower(AVR_POWER_DBM);
+  LoRa.setPreambleLength(AVR_PREAMBLE);
+  LoRa.enableCrc();
+
   OUT.print(F("radio "));
   OUT.print(st);
   OUT.print(F(" (0 = ok) @ "));
@@ -179,8 +227,22 @@ void loop() {
   float rssi, snr;
   int16_t n = radio_rx(rssi, snr);
 #ifdef AVR_MODEM
-  while (host.available()) feed((char)host.read());
+  static uint32_t chars = 0, last_report = 0;
+  while (host.available()) {
+    chars++;
+    feed((char)host.read());
+  }
+  if (millis() - last_report >= 3000) {  // USB diagnostics: is the ESP32-CAM talking to us?
+    last_report = millis();
+    Serial.print(F("MODEM chars from camera "));
+    Serial.print(chars);
+    Serial.print(F(", packets sent "));
+    Serial.print(modem_sent);
+    Serial.print(F(", replies heard "));
+    Serial.println(modem_heard);
+  }
   if (n > 0) {
+    modem_heard++;
     host.print(F("RX "));
     host.print(rssi, 1);
     host.print(' ');
@@ -189,7 +251,28 @@ void loop() {
     print_hex(host, buf, (size_t)n);
     host.print('\n');
   }
+#elif defined(AVR_PING)
+  (void)n;
+  static uint32_t last = 0;
+  if (millis() - last >= 2000) {
+    last = millis();
+    ping();
+  }
 #else
-  if (n > 0) on_packet((size_t)n, rssi, snr);
+  static uint16_t received = 0;
+  if (n > 0) {
+    received++;
+    on_packet((size_t)n, rssi, snr);
+  }
+  static uint32_t last_stat = 0;  // heartbeat: consoles only show what is printed after they connect
+  if (millis() - last_stat >= 5000) {
+    last_stat = millis();
+    OUT.print(F("STAT radio "));
+    OUT.print(radio_status);
+    OUT.print(F(" (0 = ok) @ "));
+    OUT.print(AVR_FREQ_MHZ, 1);
+    OUT.print(F(" MHz, packets "));
+    OUT.println(received);
+  }
 #endif
 }

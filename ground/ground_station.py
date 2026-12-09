@@ -197,7 +197,14 @@ def yolo_verifier(weights: str):
 def _open_serial(port: str, baud: int):
     import serial  # pyserial
 
-    return serial.Serial(port, baud, timeout=1)
+    # RTS/DTR released before opening: the ESP32-CAM-MB base board's auto-reset circuit holds the ESP32 in reset
+    # (or in flashing mode) while they are asserted, so the board would never run.
+    ser = serial.Serial()
+    ser.port, ser.baudrate, ser.timeout = port, baud, 1
+    ser.rts = False
+    ser.dtr = False
+    ser.open()
+    return ser
 
 
 def _lines(ser):
@@ -212,6 +219,8 @@ def main():
     src = ap.add_mutually_exclusive_group(required=True)
     src.add_argument("--port", help="ground receiver's serial port (PKT lines)")
     src.add_argument("--direct", metavar="PORT", help="wired test: drone's serial port (TX lines); this script answers ACKs")
+    src.add_argument("--lg01", metavar="HOST", nargs="?", const="10.130.1.1",
+                     help="read the Dragino LG01-P gateway's receiver over its LAN cable (default 10.130.1.1)")
     src.add_argument("--replay", type=Path)
     ap.add_argument("--baud", type=int, default=115200)
     ap.add_argument("--out", type=Path, default=Path(__file__).resolve().parent / "out")
@@ -220,9 +229,16 @@ def main():
     a = ap.parse_args()
     st = GroundStation(a.out, yolo_verifier(a.verify) if a.verify else None)
     ser = _open_serial(a.port or a.direct, a.baud) if (a.port or a.direct) else None
-    lines = _lines(ser) if ser else a.replay.open(encoding="utf8")
+    if ser:
+        lines = _lines(ser)
+    elif a.lg01:
+        import lg01_link
+
+        lines = lg01_link.lines(lg01_link.connect(a.lg01))
+    else:
+        lines = a.replay.open(encoding="utf8")
     acker = Acker() if a.direct else None
-    log = (a.out / "session.log").open("a", encoding="utf8") if ser else None
+    log = (a.out / "session.log").open("a", encoding="utf8") if (ser or a.lg01) else None
     try:
         for line in lines:
             if log:

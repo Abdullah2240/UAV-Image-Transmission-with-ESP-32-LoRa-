@@ -26,3 +26,9 @@ ground/out/
 .playwright-mcp/
 CLAUDE-changelog.md
 **/CLAUDE-changelog.md
+
+# Hardware-session logs and captures
+*.log
+*.err
+ground/out_*
+firmware/hex/lg01_original_backup.hex
