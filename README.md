@@ -4,6 +4,8 @@ Task-aware selective image transmission for flood search-and-rescue. A drone cam
 
 Start with `docs/system-architecture.html` (open in a browser) and `docs/00-index.md`.
 
+**Wiring:** every board, pin and connection is in the wiring map: [`docs/wiring-map.pdf`](docs/wiring-map.pdf) (printable) or [`docs/wiring-map.html`](docs/wiring-map.html) (open in a browser). Check it before connecting anything.
+
 ## Layout
 
 | Folder | Contents |
@@ -31,4 +33,4 @@ cd firmware
 ../sim/.venv/Scripts/pio run -e uno_receiver                # Uno + LoRa Shield
 ```
 
-Wiring and flashing: `firmware/README.md`.
+Wiring: [`docs/wiring-map.pdf`](docs/wiring-map.pdf). Flashing: `firmware/README.md`.

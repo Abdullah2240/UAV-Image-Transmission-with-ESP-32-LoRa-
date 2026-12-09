@@ -1,0 +1,232 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Wiring map: ESP32-CAM, LoRa Shield, LG01-P gateway</title>
+<style>
+  :root { --bg:#fbfbf9; --panel:#fff; --ink:#17202a; --muted:#5b6673; --line:#dfe3e8; --code:#f2f4f6;
+          --red:#d64545; --black:#2b2b2b; --yellow:#c99a06; --green:#2f8f46; --blue:#2f6fd6; --purple:#8a4fd1; --warn:#a15c07; --warnbg:#fbf0e0; }
+  @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { --bg:#101418; --panel:#161b21; --ink:#e6e9ed; --muted:#9aa5b1; --line:#2a323b; --code:#1d242c; --black:#c9ced4; --warnbg:#33270f; --warn:#f0b35a; } }
+  :root[data-theme="dark"] { --bg:#101418; --panel:#161b21; --ink:#e6e9ed; --muted:#9aa5b1; --line:#2a323b; --code:#1d242c; --black:#c9ced4; --warnbg:#33270f; --warn:#f0b35a; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--ink); font:15.5px/1.6 "Segoe UI", system-ui, sans-serif; }
+  main { max-width:1040px; margin:0 auto; padding:32px 28px 70px; }
+  h1 { font-size:28px; margin:4px 0 6px; } h2 { font-size:21px; margin:40px 0 8px; padding-top:6px; border-top:1px solid var(--line); }
+  h3 { font-size:16px; margin:18px 0 6px; } p { margin:0 0 10px; }
+  .meta { color:var(--muted); font-size:13.5px; }
+  table { border-collapse:collapse; width:100%; margin:8px 0 16px; background:var(--panel); font-size:14px; }
+  th, td { border-bottom:1px solid var(--line); padding:7px 10px; text-align:left; vertical-align:top; }
+  th { background:var(--code); font-size:12px; text-transform:uppercase; letter-spacing:.04em; color:var(--muted); }
+  code { font-family:Consolas, monospace; background:var(--code); padding:1px 5px; border-radius:4px; font-size:13px; }
+  .w { display:inline-block; width:12px; height:12px; border-radius:3px; vertical-align:-1px; margin-right:6px; }
+  .note { border-left:3px solid var(--warn); background:var(--warnbg); padding:9px 13px; border-radius:0 8px 8px 0; margin:10px 0 14px; font-size:14px; }
+  .fig { background:var(--panel); border:1px solid var(--line); border-radius:10px; padding:12px; margin:10px 0; overflow-x:auto; }
+  svg { display:block; max-width:100%; height:auto; font-family:"Segoe UI", system-ui, sans-serif; }
+  svg .board { fill:var(--panel); stroke:var(--muted); stroke-width:1.5; }
+  svg .pin { fill:var(--code); stroke:var(--muted); stroke-width:1; }
+  svg .t { fill:var(--ink); font-size:12px; } svg .tb { fill:var(--ink); font-size:14px; font-weight:700; } svg .tm { fill:var(--muted); font-size:11px; }
+  svg .used { stroke-width:2.2; }
+  .toc a { color:var(--muted); margin-right:14px; text-decoration:none; font-size:14px; } .toc a:hover { color:var(--ink); }
+  button { float:right; border:1px solid var(--line); background:var(--panel); color:var(--ink); border-radius:6px; padding:5px 10px; cursor:pointer; font:inherit; font-size:13px; }
+  @media print { button, .toc { display:none; } h2 { break-before:auto; } .fig, table { break-inside:avoid; } body { font-size:12.5px; } main { padding:0; } }
+</style>
+</head>
+<body>
+<main>
+<button id="theme" type="button">Light / dark</button>
+<div class="meta">UAV image transmission over LoRa &middot; hardware as of 9 December 2026</div>
+<h1>Wiring map</h1>
+<p>Every board, every pin and every connection for the hardware we have: <strong>ESP32-CAM (AI-Thinker, OV5640)</strong>, <strong>Arduino Uno + Dragino LoRa Shield v1.4 (433 MHz)</strong>, <strong>Dragino LG01-P gateway (433 MHz)</strong>, <strong>ESP32 DevKit</strong>. Pin names are the ones <em>printed on the boards</em>: always check the label next to the pin.</p>
+<div class="toc"><a href="#system">1. System map</a><a href="#cam">2. ESP32-CAM pins</a><a href="#modem">3. Camera → Uno + shield</a><a href="#listen">4. DevKit listener</a><a href="#flash">5. Flashing the camera</a><a href="#shield">6. Uno + shield</a><a href="#gw">7. Gateway</a><a href="#ports">8. USB ports &amp; builds</a><a href="#check">9. Checklist</a></div>
+
+<!-- 1 -->
+<h2 id="system">1. System map</h2>
+<div class="fig">
+<svg viewBox="0 0 1000 250" role="img" aria-label="System connection map">
+  <defs><marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" style="fill:var(--muted)"/></marker></defs>
+  <rect x="20" y="70" width="170" height="90" rx="10" class="board"/><text x="105" y="102" text-anchor="middle" class="tb">ESP32-CAM</text><text x="105" y="122" text-anchor="middle" class="tm">camera, person model,</text><text x="105" y="138" text-anchor="middle" class="tm">crop + compress</text>
+  <rect x="270" y="70" width="180" height="90" rx="10" class="board"/><text x="360" y="102" text-anchor="middle" class="tb">Uno + LoRa Shield</text><text x="360" y="122" text-anchor="middle" class="tm">radio modem (uno_modem)</text><text x="360" y="138" text-anchor="middle" class="tm">433.5 MHz, SF7, 50 mW</text>
+  <rect x="560" y="70" width="180" height="90" rx="10" class="board"/><text x="650" y="102" text-anchor="middle" class="tb">LG01-P gateway</text><text x="650" y="122" text-anchor="middle" class="tm">receiver (lg01_receiver)</text><text x="650" y="138" text-anchor="middle" class="tm">answers ACKs</text>
+  <rect x="820" y="70" width="160" height="90" rx="10" class="board"/><text x="900" y="102" text-anchor="middle" class="tb">Laptop</text><text x="900" y="122" text-anchor="middle" class="tm">ground_station.py</text><text x="900" y="138" text-anchor="middle" class="tm">--lg01</text>
+  <path d="M190 115 H268" style="stroke:var(--blue)" stroke-width="2.5" marker-end="url(#ar)"/><text x="229" y="106" text-anchor="middle" class="tm">wires</text><text x="229" y="135" text-anchor="middle" class="tm">UART 38400</text>
+  <path d="M450 105 H558" style="stroke:var(--green)" stroke-width="2.5" stroke-dasharray="7 5" marker-end="url(#ar)"/><path d="M558 125 H452" style="stroke:var(--green)" stroke-width="1.5" stroke-dasharray="3 4" marker-end="url(#ar)"/>
+  <text x="504" y="96" text-anchor="middle" class="tm">LoRa radio</text><text x="504" y="145" text-anchor="middle" class="tm">ACK back</text>
+  <path d="M740 115 H818" style="stroke:var(--purple)" stroke-width="2.5" marker-end="url(#ar)"/><text x="779" y="106" text-anchor="middle" class="tm">LAN cable</text><text x="779" y="135" text-anchor="middle" class="tm">SSH</text>
+  <text x="105" y="190" text-anchor="middle" class="tm">powered by Uno 5V</text>
+  <text x="360" y="190" text-anchor="middle" class="tm">USB to laptop (power + log)</text>
+  <text x="650" y="190" text-anchor="middle" class="tm">12 V adapter</text>
+  <text x="500" y="232" text-anchor="middle" class="t">Both radios need their antenna screwed on before power.</text>
+</svg>
+</div>
+<table>
+  <tr><th>Link</th><th>Between</th><th>Physical</th><th>Settings</th></tr>
+  <tr><td>Camera ↔ modem</td><td>ESP32-CAM IO14/IO15 ↔ Uno D4/D5</td><td>3 jumper wires + GND</td><td>UART, 38400 baud, text lines (<code>protocol/LINE.md</code>)</td></tr>
+  <tr><td>Radio</td><td>LoRa Shield ↔ LG01-P</td><td>Antennas, through the air</td><td>433.5 MHz, BW 125 kHz, SF7, CR 4/5, sync word 0x12, CRC on, 17 dBm (50 mW)</td></tr>
+  <tr><td>Gateway ↔ laptop</td><td>LG01-P LAN port ↔ laptop USB-C Ethernet</td><td>Network cable</td><td>Gateway <code>10.130.1.1</code>, laptop gets <code>10.130.1.x</code>; SSH (gateway MCU serial at 38400)</td></tr>
+  <tr><td>Uno ↔ laptop</td><td>Uno USB</td><td>USB cable (CH340)</td><td>115200 baud log; also powers Uno, shield and camera</td></tr>
+</table>
+
+<!-- 2 -->
+<h2 id="cam">2. ESP32-CAM (AI-Thinker) pin map</h2>
+<p>Pins are in two rows of 8. <strong>Labels are printed on the back of the board next to each pin</strong>; the order below is the standard AI-Thinker layout.</p>
+<div class="fig">
+<svg viewBox="0 0 640 330" role="img" aria-label="ESP32-CAM pin layout">
+  <rect x="170" y="10" width="300" height="310" rx="12" class="board"/>
+  <text x="320" y="36" text-anchor="middle" class="tb">ESP32-CAM (back side)</text>
+  <g id="left">
+    <rect x="182" y="55" width="22" height="22" class="pin" style="stroke:var(--red)" stroke-width="2.5"/><text x="160" y="71" text-anchor="end" class="t">5V  ← power in</text>
+    <rect x="182" y="87" width="22" height="22" class="pin" style="stroke:var(--black)" stroke-width="2.5"/><text x="160" y="103" text-anchor="end" class="t">GND</text>
+    <rect x="182" y="119" width="22" height="22" class="pin"/><text x="160" y="135" text-anchor="end" class="tm">IO12 (boot strap: keep free)</text>
+    <rect x="182" y="151" width="22" height="22" class="pin"/><text x="160" y="167" text-anchor="end" class="tm">IO13</text>
+    <rect x="182" y="183" width="22" height="22" class="pin" style="stroke:var(--yellow)" stroke-width="2.5"/><text x="160" y="199" text-anchor="end" class="t">IO15 ← from Uno D5</text>
+    <rect x="182" y="215" width="22" height="22" class="pin" style="stroke:var(--blue)" stroke-width="2.5"/><text x="160" y="231" text-anchor="end" class="t">IO14 → to Uno D4</text>
+    <rect x="182" y="247" width="22" height="22" class="pin"/><text x="160" y="263" text-anchor="end" class="tm">IO2</text>
+    <rect x="182" y="279" width="22" height="22" class="pin"/><text x="160" y="295" text-anchor="end" class="tm">IO4 (flash LED)</text>
+  </g>
+  <g id="right">
+    <rect x="436" y="55" width="22" height="22" class="pin"/><text x="480" y="71" class="tm">3V3 (do not use)</text>
+    <rect x="436" y="87" width="22" height="22" class="pin"/><text x="480" y="103" class="tm">IO16 (PSRAM: keep free)</text>
+    <rect x="436" y="119" width="22" height="22" class="pin" style="stroke:var(--green)" stroke-width="2.5"/><text x="480" y="135" class="t">IO0 → GND only to flash</text>
+    <rect x="436" y="151" width="22" height="22" class="pin" style="stroke:var(--black)" stroke-width="2.5"/><text x="480" y="167" class="t">GND</text>
+    <rect x="436" y="183" width="22" height="22" class="pin"/><text x="480" y="199" class="tm">VCC (output, not power in)</text>
+    <rect x="436" y="215" width="22" height="22" class="pin"/><text x="480" y="231" class="t">U0R (serial in, flashing)</text>
+    <rect x="436" y="247" width="22" height="22" class="pin" style="stroke:var(--purple)" stroke-width="2.5"/><text x="480" y="263" class="t">U0T (serial out, log)</text>
+    <rect x="436" y="279" width="22" height="22" class="pin" style="stroke:var(--black)" stroke-width="2.5"/><text x="480" y="295" class="t">GND</text>
+  </g>
+</svg>
+</div>
+<div class="note"><strong>Never</strong> power the ESP32-CAM from <strong>3V3</strong> or <strong>VCC</strong>, or from the Uno's 3.3V pin (too weak, ≈ 50–150 mA). It needs <strong>5V</strong> and draws 200–300 mA with the camera running.</div>
+
+<!-- 3 -->
+<h2 id="modem">3. Over-the-air setup: ESP32-CAM → Uno + LoRa Shield</h2>
+<p>The camera is taken <strong>off its USB base</strong> (the base covers IO14/IO15). The Uno, with the shield on top, is powered by USB and powers the camera.</p>
+<div class="fig">
+<svg viewBox="0 0 900 330" role="img" aria-label="ESP32-CAM to Uno wiring">
+  <rect x="20" y="20" width="230" height="290" rx="12" class="board"/><text x="135" y="46" text-anchor="middle" class="tb">ESP32-CAM</text>
+  <text x="60" y="88" class="t">5V</text><circle cx="40" cy="84" r="7" class="pin"/>
+  <text x="60" y="128" class="t">GND</text><circle cx="40" cy="124" r="7" class="pin"/>
+  <text x="60" y="208" class="t">IO15 (RX)</text><circle cx="40" cy="204" r="7" class="pin"/>
+  <text x="60" y="248" class="t">IO14 (TX)</text><circle cx="40" cy="244" r="7" class="pin"/>
+  <rect x="620" y="20" width="260" height="290" rx="12" class="board"/><text x="750" y="46" text-anchor="middle" class="tb">Uno + LoRa Shield</text>
+  <text x="760" y="88" text-anchor="end" class="t">5V (power header)</text><circle cx="780" cy="84" r="7" class="pin"/>
+  <text x="760" y="128" text-anchor="end" class="t">GND (power header)</text><circle cx="780" cy="124" r="7" class="pin"/>
+  <text x="760" y="208" text-anchor="end" class="t">D5 (SoftwareSerial TX)</text><circle cx="780" cy="204" r="7" class="pin"/>
+  <text x="760" y="248" text-anchor="end" class="t">D4 (SoftwareSerial RX)</text><circle cx="780" cy="244" r="7" class="pin"/>
+  <path d="M47 84 C 300 84, 500 84, 773 84" style="stroke:var(--red)" stroke-width="3" fill="none"/>
+  <path d="M47 124 C 300 124, 500 124, 773 124" style="stroke:var(--black)" stroke-width="3" fill="none"/>
+  <path d="M47 244 C 300 244, 500 244, 773 244" style="stroke:var(--blue)" stroke-width="3" fill="none"/>
+  <path d="M773 204 H600" style="stroke:var(--yellow)" stroke-width="3" fill="none"/>
+  <rect x="520" y="194" width="80" height="20" rx="3" class="pin"/><text x="560" y="208" text-anchor="middle" class="t">1 kΩ</text>
+  <path d="M520 204 H330" style="stroke:var(--yellow)" stroke-width="3" fill="none"/>
+  <circle cx="330" cy="204" r="5" style="fill:var(--yellow)"/>
+  <path d="M330 204 H47" style="stroke:var(--yellow)" stroke-width="3" fill="none"/>
+  <path d="M330 204 V230" style="stroke:var(--muted)" stroke-width="2" fill="none"/>
+  <rect x="320" y="230" width="20" height="50" rx="3" class="pin"/><text x="350" y="260" class="t">2 kΩ</text>
+  <path d="M330 280 V296 H600 V124" style="stroke:var(--black)" stroke-width="2" stroke-dasharray="4 3" fill="none"/>
+  <text x="440" y="292" class="tm">to GND</text>
+  <text x="400" y="76" text-anchor="middle" class="tm">wire 1: power</text>
+  <text x="400" y="116" text-anchor="middle" class="tm">wire 2: common ground</text>
+  <text x="400" y="236" text-anchor="middle" class="tm">wire 3: camera → Uno data</text>
+  <text x="440" y="196" text-anchor="middle" class="tm">wire 4: Uno → camera (5 V → 3.3 V divider)</text>
+</svg>
+</div>
+<table>
+  <tr><th>#</th><th>Colour</th><th>ESP32-CAM</th><th>Uno / shield socket</th><th>Purpose</th></tr>
+  <tr><td>1</td><td><span class="w" style="background:var(--red)"></span>red</td><td><strong>5V</strong></td><td><strong>5V</strong> (power header)</td><td>Power for the camera</td></tr>
+  <tr><td>2</td><td><span class="w" style="background:var(--black)"></span>black</td><td><strong>GND</strong></td><td><strong>GND</strong> (power header)</td><td>Common ground: required for the data wires to work</td></tr>
+  <tr><td>3</td><td><span class="w" style="background:var(--blue)"></span>blue</td><td><strong>IO14</strong></td><td><strong>D4</strong> (digital header, count from 0)</td><td>Camera → Uno: <code>TX &lt;hex&gt;</code> packet lines</td></tr>
+  <tr><td>4</td><td><span class="w" style="background:var(--yellow)"></span>yellow</td><td><strong>IO15</strong></td><td><strong>D5</strong> via 1 kΩ; 2 kΩ from the joint to GND</td><td>Uno → camera: <code>TXDONE</code> and <code>RX</code> (ACK) lines</td></tr>
+</table>
+<div class="note">Without resistors, D5 → IO15 directly works for short tests, but the Uno's 5 V signal is above the ESP32's 3.3 V rating: use the divider for anything longer. <strong>Leave IO0 unconnected</strong> in this setup.</div>
+<p class="meta">Firmware: camera <code>sender_ai_thinker_modem_tflm</code> (flash it on the USB base first), Uno <code>uno_modem</code>. The Uno's USB log prints <code>MODEM chars from camera N, packets sent N, replies heard N</code> every 3 s.</p>
+
+<!-- 4 -->
+<h2 id="listen">4. DevKit listener: reading the camera's log</h2>
+<p>With its own chip held off, the ESP32 DevKit (CP2102 USB chip) passes whatever arrives on its TX0 pin to the laptop. Use it to read the camera's log while the camera is wired to the Uno.</p>
+<table>
+  <tr><th>#</th><th>From</th><th>To</th><th>Why</th></tr>
+  <tr><td>1</td><td>DevKit <strong>EN</strong></td><td>DevKit <strong>GND</strong></td><td>Holds the DevKit's own ESP32 in reset</td></tr>
+  <tr><td>2</td><td>ESP32-CAM <strong>U0T</strong></td><td>DevKit <strong>TX0</strong> (TX / TXD / GPIO1)</td><td>Camera log → laptop (TX0 is wired to the CP2102's receive side)</td></tr>
+  <tr><td>3</td><td>ESP32-CAM <strong>GND</strong></td><td>DevKit <strong>GND</strong></td><td>Common ground</td></tr>
+</table>
+<p class="meta">Do not connect the DevKit's 5V/3V3 to the camera. Driver: Silicon Labs CP210x (installed 8 Dec). Baud 115200.</p>
+
+<!-- 5 -->
+<h2 id="flash">5. Flashing the ESP32-CAM</h2>
+<h3>A. On its USB base (ESP32-CAM-MB): recommended</h3>
+<p>Plug the camera onto the base, USB to the laptop. No wires, no buttons: the base switches it into flashing mode itself. Tools opening the port must keep <strong>RTS and DTR released</strong>, otherwise the base holds the ESP32 in reset (the ground station and capture scripts already do this).</p>
+<h3>B. Through an Arduino Uno (backup)</h3>
+<table>
+  <tr><th>Uno (running <code>uno_bridge</code>, shield removed)</th><th>ESP32-CAM</th></tr>
+  <tr><td>5V</td><td>5V</td></tr><tr><td>GND</td><td>GND</td></tr>
+  <tr><td>pin 0 (RX)</td><td>U0R (straight, not crossed)</td></tr><tr><td>pin 1 (TX)</td><td>U0T</td></tr>
+  <tr><td>—</td><td>IO0 → GND while flashing, then RESET</td></tr>
+</table>
+<div class="note">Option B failed on our clone Uno: its 5 V CH340 cannot reliably read the ESP32's 3.3 V signal (garbled log, "No serial data received"). Use the base board or the DevKit (3.3 V) instead.</div>
+
+<!-- 6 -->
+<h2 id="shield">6. Uno + Dragino LoRa Shield v1.4</h2>
+<table>
+  <tr><th>Shield signal</th><th>Uno pin</th><th>Note</th></tr>
+  <tr><td>NSS (chip select)</td><td>D10</td><td></td></tr>
+  <tr><td>RESET</td><td>D9</td><td></td></tr>
+  <tr><td>DIO0 (packet done)</td><td>D2</td><td></td></tr>
+  <tr><td>SCK / MISO / MOSI</td><td>6-pin ICSP header</td><td>Shield's ICSP socket must sit on the Uno's ICSP pins</td></tr>
+  <tr><td>3.3 V supply</td><td>Uno 3.3V regulator</td><td>Measure: 3.3 V pin should read ≈ 3.3 V with the shield on</td></tr>
+  <tr><td>Free for us</td><td>D4, D5</td><td>SoftwareSerial link to the ESP32-CAM</td></tr>
+</table>
+<div class="note">The <strong>first shield was faulty</strong>: it shorted the Uno's 3.3 V supply (measured 0.16 V, Uno regulator hot). The current shield measures fine and talks to the gateway. If the Uno ever gets hot with a shield on, unplug at once.</div>
+
+<!-- 7 -->
+<h2 id="gw">7. Dragino LG01-P gateway</h2>
+<table>
+  <tr><th>Item</th><th>Value</th></tr>
+  <tr><td>Connection</td><td>LAN port → laptop USB-C Ethernet adapter ("Ethernet 2")</td></tr>
+  <tr><td>Address</td><td><code>10.130.1.1</code> (web page and SSH); laptop gets <code>10.130.1.x</code></td></tr>
+  <tr><td>Login</td><td>factory default: user <code>root</code>, password <code>dragino</code> (<strong>change it</strong> before any shared network)</td></tr>
+  <tr><td>WiFi</td><td>Own access point disabled; set to join a hotspot named "Hotspot"</td></tr>
+  <tr><td>Radio MCU program</td><td><code>lg01_receiver</code> (or <code>lg01_ping</code> for tests); flashed over SSH (<code>ground/lg01_link.py</code>)</td></tr>
+  <tr><td>MCU → Linux serial</td><td><code>/dev/ttyATH0</code> at 38400 baud; serial console shell disabled (backup <code>/etc/inittab.orig</code>)</td></tr>
+  <tr><td>Original MCU program</td><td>Backed up on the laptop: <code>firmware/hex/lg01_original_backup.hex</code> (not on GitHub)</td></tr>
+</table>
+<p class="meta">Windows routing: the gateway has no internet, so the "Ethernet 2" metric is raised to 500 (admin PowerShell: <code>Set-NetIPInterface -InterfaceAlias "Ethernet 2" -InterfaceMetric 500</code>) to keep internet on WiFi.</p>
+
+<!-- 8 -->
+<h2 id="ports">8. USB ports and builds</h2>
+<table>
+  <tr><th>Board</th><th>USB chip</th><th>Usual port</th><th>Build (PlatformIO env)</th></tr>
+  <tr><td>Uno + LoRa Shield</td><td>CH340</td><td>COM15</td><td><code>uno_modem</code> · <code>uno_receiver</code> · <code>uno_ping</code></td></tr>
+  <tr><td>ESP32-CAM on USB base</td><td>CH340</td><td>COM14</td><td><code>sender_ai_thinker_modem_tflm</code> (over the air) · <code>sender_ai_thinker_wired</code> (USB test) · <code>sender_ai_thinker_wired_snap</code> (pictures) · <code>ai_thinker_snapshot</code> (full photo)</td></tr>
+  <tr><td>ESP32 DevKit (listener)</td><td>CP2102</td><td>COM17</td><td>none (EN held to GND)</td></tr>
+  <tr><td>LG01-P MCU</td><td>— (SSH)</td><td>10.130.1.1</td><td><code>lg01_receiver</code> · <code>lg01_ping</code></td></tr>
+</table>
+<p class="meta">Port numbers can change when boards are plugged into different USB sockets. Both the Uno and the camera base use a CH340, so with both connected the one plugged in second gets the new number.</p>
+<pre style="background:var(--code);padding:12px;border-radius:8px;font-size:13px;overflow-x:auto">cd firmware
+..\sim\.venv\Scripts\pio run -e uno_modem -t upload --upload-port COM15
+..\sim\.venv\Scripts\pio run -e sender_ai_thinker_modem_tflm -t upload --upload-port COM14
+cd ..\ground
+..\sim\.venv\Scripts\python ground_station.py --lg01          # pictures arriving over the air</pre>
+
+<!-- 9 -->
+<h2 id="check">9. Before powering: checklist</h2>
+<table>
+  <tr><th>✓</th><th>Check</th></tr>
+  <tr><td>☐</td><td>Antennas screwed onto the shield and the gateway</td></tr>
+  <tr><td>☐</td><td>Camera wired to <strong>5V</strong> (not VCC / 3V3)</td></tr>
+  <tr><td>☐</td><td>GND shared between camera, Uno (and DevKit if used)</td></tr>
+  <tr><td>☐</td><td>IO14 → D4 and IO15 ← D5 (IO15 is the pin directly above IO14)</td></tr>
+  <tr><td>☐</td><td>IO0 <strong>not</strong> connected (only for flashing)</td></tr>
+  <tr><td>☐</td><td>Shield fully seated, ICSP socket on the ICSP pins</td></tr>
+  <tr><td>☐</td><td>After 10 s: Uno cool; camera at most warm. Hot = unplug</td></tr>
+</table>
+</main>
+<script>
+document.getElementById('theme').addEventListener('click', () => {
+  const r = document.documentElement;
+  const dark = r.dataset.theme ? r.dataset.theme === 'dark' : matchMedia('(prefers-color-scheme: dark)').matches;
+  r.dataset.theme = dark ? 'light' : 'dark';
+});
+</script>
+</body>
+</html>
