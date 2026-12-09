@@ -32,3 +32,8 @@ CLAUDE-changelog.md
 *.err
 ground/out_*
 firmware/hex/lg01_original_backup.hex
+
+# Lab PC environments
+.venv-lab/
+.venv-espdet/
+.esp-detection/

@@ -1,14 +1,19 @@
-"""Fine-tune a nano YOLO person detector on aerial SAR data (prepared by prepare_dataset.py).
+"""Fine-tune a nano YOLO person detector on aerial SAR data (built by build_dataset.py) and save the results.
 
 Usage:
-  python train.py                          # YOLO11n, 640 px, 100 epochs, auto device
-  python train.py --model yolov8n.pt --imgsz 640 --epochs 50 --device cpu
-  python train.py --export                 # after training: export best.pt to ONNX for ESP-DL / ESP-PPQ
-Laptop CPU training is very slow; use a GPU machine or Google Colab (same command).
+  python train.py                          # YOLO11n, 640 px, 100 epochs, batch 32, GPU 0 if present
+  python train.py --epochs 3 --batch 8     # quick smoke test
+  python train.py --export                 # after training: export best.pt to ONNX
+Results (small files, meant to be committed): detector/results/<name>/
+  best.pt, metrics.json (overall + per dataset), crops.json (drone-picture recall), results.csv, plots
 """
 from __future__ import annotations
 
 import argparse
+import json
+import shutil
+import subprocess
+import sys
 from pathlib import Path
 
 from ultralytics import YOLO
@@ -16,28 +21,71 @@ from ultralytics import YOLO
 HERE = Path(__file__).resolve().parent
 
 
+def per_source_val(model, data_dir: Path, imgsz: int) -> dict:
+    """Validates on each source's val images separately (HERIDAL / SARD numbers comparable with papers)."""
+    out = {}
+    val_dir = data_dir / "images" / "val"
+    for source in ("heridal", "sard", "afo"):
+        imgs = sorted(p for p in val_dir.iterdir() if p.name.startswith(source + "_"))
+        if not imgs:
+            continue
+        lst = data_dir / f"val_{source}.txt"
+        lst.write_text("".join(f"{p.resolve().as_posix()}\n" for p in imgs))
+        yaml = data_dir / f"val_{source}.yaml"
+        yaml.write_text(f"path: {data_dir.resolve().as_posix()}\ntrain: images/train\nval: {lst.name}\n"
+                        "names:\n  0: person\n")
+        m = model.val(data=str(yaml), imgsz=imgsz, single_cls=True, plots=False, verbose=False)
+        out[source] = {"images": len(imgs), "mAP50": round(float(m.box.map50), 4), "mAP50_95": round(float(m.box.map), 4),
+                       "precision": round(float(m.box.mp), 4), "recall": round(float(m.box.mr), 4)}
+    return out
+
+
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--data", type=Path, default=HERE / "data" / "sar" / "sar.yaml")
+    ap.add_argument("--data", type=Path, default=HERE / "data" / "sar")
     ap.add_argument("--model", default="yolo11n.pt")
     ap.add_argument("--imgsz", type=int, default=640)
     ap.add_argument("--epochs", type=int, default=100)
-    ap.add_argument("--batch", type=int, default=16)
-    ap.add_argument("--device", default=None, help="cpu, 0, ... (default: auto)")
+    ap.add_argument("--batch", type=int, default=32)
+    ap.add_argument("--workers", type=int, default=8)
+    ap.add_argument("--device", default=None, help="0 (GPU), cpu, ... (default: auto)")
+    ap.add_argument("--name", default=None, help="results folder name (default: sar_<model>)")
     ap.add_argument("--export", action="store_true")
     a = ap.parse_args()
-    run_dir = HERE / "runs"
+    name = a.name or "sar_" + Path(a.model).stem
+    run_dir, res_dir = HERE / "runs", HERE / "results" / name
     if a.export:
-        best = sorted(run_dir.glob("*/weights/best.pt"))[-1]
-        path = YOLO(best).export(format="onnx", imgsz=a.imgsz, opset=13, simplify=True)
+        path = YOLO(res_dir / "best.pt").export(format="onnx", imgsz=a.imgsz, opset=13, simplify=True)
         print("exported", path)
         return
+
     model = YOLO(a.model)
-    model.train(data=str(a.data), imgsz=a.imgsz, epochs=a.epochs, batch=a.batch, device=a.device,
-                project=str(run_dir), name="sar_" + Path(a.model).stem, single_cls=True,
-                mosaic=1.0, scale=0.5, fliplr=0.5, flipud=0.5, degrees=10, patience=20)
-    metrics = model.val()
-    print(f"mAP50 {metrics.box.map50:.3f}  mAP50-95 {metrics.box.map:.3f}  P {metrics.box.mp:.3f}  R {metrics.box.mr:.3f}")
+    model.train(data=str(a.data / "sar.yaml"), imgsz=a.imgsz, epochs=a.epochs, batch=a.batch, device=a.device,
+                workers=a.workers, project=str(run_dir), name=name, exist_ok=True, single_cls=True,
+                mosaic=1.0, scale=0.5, fliplr=0.5, flipud=0.5, degrees=10, patience=20, seed=0)
+    train_dir = run_dir / name
+    best = YOLO(train_dir / "weights" / "best.pt")
+    overall = best.val(data=str(a.data / "sar.yaml"), imgsz=a.imgsz, single_cls=True)
+
+    res_dir.mkdir(parents=True, exist_ok=True)
+    shutil.copy(train_dir / "weights" / "best.pt", res_dir / "best.pt")
+    for f in ("results.csv", "results.png", "PR_curve.png", "BoxPR_curve.png", "confusion_matrix.png"):
+        if (train_dir / f).exists():
+            shutil.copy(train_dir / f, res_dir / f)
+    summary = json.loads((a.data / "summary.json").read_text()) if (a.data / "summary.json").exists() else {}
+    metrics = {
+        "model": a.model, "imgsz": a.imgsz, "epochs": a.epochs, "batch": a.batch, "dataset": summary,
+        "overall": {"mAP50": round(float(overall.box.map50), 4), "mAP50_95": round(float(overall.box.map), 4),
+                    "precision": round(float(overall.box.mp), 4), "recall": round(float(overall.box.mr), 4)},
+        "per_dataset": per_source_val(best, a.data, a.imgsz),
+        "published_reference": {"YOLOv8n_SARD_mAP50": 0.868, "YOLOv8n_HERIDAL_mAP50": "0.629-0.705"},
+    }
+    (res_dir / "metrics.json").write_text(json.dumps(metrics, indent=2))
+    print(json.dumps(metrics["overall"], indent=2), json.dumps(metrics["per_dataset"], indent=2))
+
+    subprocess.run([sys.executable, str(HERE / "eval_crops.py"), "--weights", str(res_dir / "best.pt"),
+                    "--data", str(a.data), "--out", str(res_dir / "crops.json")], check=False)
+    print(f"results saved in {res_dir}")
 
 
 if __name__ == "__main__":

@@ -4,6 +4,8 @@ Task-aware selective image transmission for flood search-and-rescue. A drone cam
 
 Start with `docs/system-architecture.html` (open in a browser) and `docs/00-index.md`.
 
+**Training the person detector (lab PC, Ubuntu + RTX GPU):** step-by-step in [`lab/README.md`](lab/README.md).
+
 **Wiring:** every board, pin and connection is in the wiring map: [`docs/wiring-map.pdf`](docs/wiring-map.pdf) (printable) or [`docs/wiring-map.html`](docs/wiring-map.html) (open in a browser). Check it before connecting anything.
 
 ## Layout
