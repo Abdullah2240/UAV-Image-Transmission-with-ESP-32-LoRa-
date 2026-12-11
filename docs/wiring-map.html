@@ -185,7 +185,7 @@
   <tr><td>Connection</td><td>LAN port → laptop USB-C Ethernet adapter ("Ethernet 2")</td></tr>
   <tr><td>Address</td><td><code>10.130.1.1</code> (web page and SSH); laptop gets <code>10.130.1.x</code></td></tr>
   <tr><td>Login</td><td>factory default: user <code>root</code>, password <code>dragino</code> (<strong>change it</strong> before any shared network)</td></tr>
-  <tr><td>WiFi</td><td>Own access point disabled; set to join a hotspot named "Hotspot"</td></tr>
+  <tr><td>WiFi</td><td>Own access point <b>on</b>: network <code>dragino-1b4e44</code>, WPA2 (password not stored on GitHub). Laptop joins it and reaches the gateway at 10.130.1.1 without the cable. Joining "Hotspot" switched off.</td></tr>
   <tr><td>Radio MCU program</td><td><code>lg01_receiver</code> (or <code>lg01_ping</code> for tests); flashed over SSH (<code>ground/lg01_link.py</code>)</td></tr>
   <tr><td>MCU → Linux serial</td><td><code>/dev/ttyATH0</code> at 38400 baud; serial console shell disabled (backup <code>/etc/inittab.orig</code>)</td></tr>
   <tr><td>Original MCU program</td><td>Backed up on the laptop: <code>firmware/hex/lg01_original_backup.hex</code> (not on GitHub)</td></tr>

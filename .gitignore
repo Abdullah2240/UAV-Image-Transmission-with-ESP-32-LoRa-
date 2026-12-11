@@ -37,3 +37,4 @@ firmware/hex/lg01_original_backup.hex
 .venv-lab/
 .venv-espdet/
 .esp-detection/
+lab/overnight.log

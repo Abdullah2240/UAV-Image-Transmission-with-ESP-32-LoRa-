@@ -9,6 +9,7 @@ Everything runs from a clone of this repo. Results (trained model, accuracy numb
 | 3. Data | `SARD_URL="<your Roboflow link>" bash lab/get_data.sh` | 20–60 min (≈ 16 GB download) |
 | 4. Quick check | `EPOCHS=3 NAME=smoke bash lab/train_ground.sh` | ≈ 5 min |
 | 5. Train model A | `bash lab/train_ground.sh` | ≈ 1–3 h |
+| Unattended (instead of 3–5) | `SARD_URL="…" bash lab/run_overnight.sh`: download, train, push; log in `lab/overnight.log` | 2–4 h |
 | 6. (Optional) model B | `bash lab/train_espdet.sh` | ≈ 1–2 h, only for an ESP32-S3 board |
 
 Run long steps inside `tmux` (`sudo apt install tmux`, then `tmux`, run the command, detach with Ctrl+B then D, re-attach with `tmux attach`) so closing the terminal or a network drop does not stop training.
