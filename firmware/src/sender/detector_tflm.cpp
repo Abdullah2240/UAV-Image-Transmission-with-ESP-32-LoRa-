@@ -101,6 +101,17 @@ int detect_people(const camera_fb_t* fb, Detection* out, int max_out) {
       found[nf++].conf = p;
     }
   }
+  // A person close to the camera spans the quarters and fits no candidate: check the whole frame, but only
+  // when nothing smaller matched, so one person never yields two overlapping boxes.
+  if (nf == 0) {
+    vision::Box whole = {0, 0, (int)fb->width, (int)fb->height, 0.0f};
+    float p = person_prob(fb, whole);
+    Serial.printf("check full frame: person %.2f\n", p);
+    if (p >= DET_PERSON_MIN) {
+      found[nf] = whole;
+      found[nf++].conf = p;
+    }
+  }
   nf = vision::merge_boxes(found, nf, 0.3f);
   int n = 0;
   for (int i = 0; i < nf && n < max_out; i++)

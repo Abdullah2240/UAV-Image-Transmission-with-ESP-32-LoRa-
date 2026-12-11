@@ -33,20 +33,35 @@ bool roi_extract(const camera_fb_t* fb, const Detection& det, Roi* out) {
   if (!out->px) out->px = (uint8_t*)malloc((size_t)out->w * out->h * 2);
   if (!out->px) return false;
 
+  // The tile grid is larger than the scaled person: fill it with the scene around the person (same scale,
+  // centred on the box, shifted to stay inside the frame) instead of flat padding. Only area outside the
+  // frame itself stays grey.
   const uint8_t grey[2] = {0x84, 0x10};  // mid grey
-  for (size_t i = 0; i < (size_t)out->w * out->h; i++) memcpy(out->px + 2 * i, grey, 2);
+  float step_x = (float)det.w / sw, step_y = (float)det.h / sh;  // source pixels per output pixel
+  float src_w = out->w * step_x, src_h = out->h * step_y;
+  float sx0 = det.x + det.w / 2.0f - src_w / 2.0f, sy0 = det.y + det.h / 2.0f - src_h / 2.0f;
+  if (sx0 + src_w > fb->width) sx0 = fb->width - src_w;
+  if (sy0 + src_h > fb->height) sy0 = fb->height - src_h;
+  if (sx0 < 0) sx0 = 0;
+  if (sy0 < 0) sy0 = 0;
 
-  // Area-average downscale into the top-left sw x sh corner.
-  for (uint16_t oy = 0; oy < sh; oy++) {
-    uint32_t y0 = det.y + (uint32_t)(oy * det.h / sh), y1 = det.y + (uint32_t)((oy + 1) * det.h / sh);
+  for (uint16_t oy = 0; oy < out->h; oy++) {
+    int32_t y0 = (int32_t)(sy0 + oy * step_y), y1 = (int32_t)(sy0 + (oy + 1) * step_y);
     if (y1 <= y0) y1 = y0 + 1;
-    for (uint16_t ox = 0; ox < sw; ox++) {
-      uint32_t x0 = det.x + (uint32_t)(ox * det.w / sw), x1 = det.x + (uint32_t)((ox + 1) * det.w / sw);
+    if (y1 > fb->height) y1 = fb->height;
+    for (uint16_t ox = 0; ox < out->w; ox++) {
+      uint8_t* dst = out->px + ((size_t)oy * out->w + ox) * 2;
+      int32_t x0 = (int32_t)(sx0 + ox * step_x), x1 = (int32_t)(sx0 + (ox + 1) * step_x);
       if (x1 <= x0) x1 = x0 + 1;
+      if (x1 > fb->width) x1 = fb->width;
+      if (y0 >= y1 || x0 >= x1) {  // beyond the frame edge
+        memcpy(dst, grey, 2);
+        continue;
+      }
       uint32_t sr = 0, sg = 0, sb = 0, n = 0;
-      for (uint32_t y = y0; y < y1; y++) {
+      for (int32_t y = y0; y < y1; y++) {
         const uint8_t* row = fb->buf + (size_t)y * fb->width * 2;
-        for (uint32_t x = x0; x < x1; x++) {
+        for (int32_t x = x0; x < x1; x++) {
           uint32_t r, g, b;
           unpack(row + 2 * x, r, g, b);
           sr += r;

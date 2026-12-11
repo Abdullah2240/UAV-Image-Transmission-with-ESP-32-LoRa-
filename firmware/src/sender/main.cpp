@@ -157,7 +157,9 @@ void setup() {
   }
 }
 
+#ifndef FRAME_PERIOD_MS
 #define FRAME_PERIOD_MS 250  // ~4 frames/s: a person stays in view > 2 s, and the board runs much cooler
+#endif
 
 void loop() {
   static uint32_t last_frame = 0;
