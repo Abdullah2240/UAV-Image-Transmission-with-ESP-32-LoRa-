@@ -6,6 +6,8 @@ Start with `docs/system-architecture.html` (open in a browser) and `docs/00-inde
 
 **Training the person detector (lab PC, Ubuntu + RTX GPU):** step-by-step in [`lab/README.md`](lab/README.md).
 
+**Demo:** double-click `demo.bat` (checks the gateway and Uno, receives over LoRa, opens a live picture gallery). Rehearse without hardware: `demo.bat --replay ground\recordings\lab_recording.txt`. Setup, script and troubleshooting: [`docs/demo-day.md`](docs/demo-day.md).
+
 **Wiring:** every board, pin and connection is in the wiring map: [`docs/wiring-map.pdf`](docs/wiring-map.pdf) (printable) or [`docs/wiring-map.html`](docs/wiring-map.html) (open in a browser). Check it before connecting anything.
 
 ## Layout

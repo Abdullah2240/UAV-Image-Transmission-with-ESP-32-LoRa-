@@ -24,6 +24,8 @@ As of 2026-12-03. Start here.
 | [05-simulation-design.md](05-simulation-design.md) | Python simulation: data, drone-pass model, tracker, channel, metrics, baselines |
 | [06-build-plan.md](06-build-plan.md) | Phases, folder layout, hardware trade-offs, decisions log |
 | [07-simulation-results.md](07-simulation-results.md) | First simulation: our policy vs 3 baselines at 1–15 km |
+| [08-compression-and-sending.md](08-compression-and-sending.md) | What is sent per person (description, best view, one picture) and the 11 Dec scheme benchmark |
+| [demo-day.md](demo-day.md) | Demo setup, script, troubleshooting, rehearsal checklist |
 
 ## Code
 
