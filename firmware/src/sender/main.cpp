@@ -12,6 +12,7 @@
 #include "pose.h"
 #include "roi_codec.h"
 #include "sar_policy.h"
+#include "vision.h"
 
 #define MAX_FRAME_DETS 8
 #define HDR_MAX 1024
@@ -133,10 +134,22 @@ static const sar::Track* find_track(uint8_t id) {
   return nullptr;
 }
 
+static void queue_view(const camera_fb_t* fb, uint8_t id, const Detection& d, float t);
+static void improve_views(const camera_fb_t* fb, float t);
+static void send_due_views(float t);
+
+#ifndef FRAME_PERIOD_MS
+#define FRAME_PERIOD_MS 250  // ~4 frames/s: a person stays in view > 2 s, and the board runs much cooler
+#endif
+
 void setup() {
+#ifdef CPU_MHZ
+  setCpuFrequencyMhz(CPU_MHZ);  // cooler build: less heat, slower detection (frames are spaced out anyway)
+#endif
   Serial.begin(115200);
   delay(1500);
   Serial.println("\n== sender (drone) ==");
+  Serial.printf("cpu %lu MHz, frame every %d ms\n", (unsigned long)getCpuFrequencyMhz(), FRAME_PERIOD_MS);
   esp_err_t ce = camera_begin();
   Serial.printf("camera: %s\n", ce == ESP_OK ? "ok" : esp_err_to_name(ce));
   int16_t rs = link_begin();
@@ -157,9 +170,6 @@ void setup() {
   }
 }
 
-#ifndef FRAME_PERIOD_MS
-#define FRAME_PERIOD_MS 250  // ~4 frames/s: a person stays in view > 2 s, and the board runs much cooler
-#endif
 
 void loop() {
   static uint32_t last_frame = 0;
@@ -198,15 +208,17 @@ void loop() {
   sar::Action acts[MAX_FRAME_DETS + 2];
   int na = policy.step(t, sd, nd, acts, MAX_FRAME_DETS + 2);
 
-  // Crop every ROI the policy asked for while the frame is still held.
-  Roi rois[MAX_FRAME_DETS + 2] = {};
-  bool have_roi[MAX_FRAME_DETS + 2] = {};
+  // The pictures the policy asked for are cropped while the frame is still held.
   for (int i = 0; i < na; i++) {
     if (acts[i].kind != sar::ActionKind::ROI) continue;
-    Detection d = {(uint16_t)acts[i].det.frame_box[0], (uint16_t)acts[i].det.frame_box[1],
-                   (uint16_t)acts[i].det.frame_box[2], (uint16_t)acts[i].det.frame_box[3], acts[i].det.conf};
-    have_roi[i] = roi_extract(fb, d, &rois[i]);
+    const sar::Detection& sd_ = acts[i].det;
+    Detection d = {(uint16_t)sd_.frame_box[0], (uint16_t)sd_.frame_box[1], (uint16_t)sd_.frame_box[2],
+                   (uint16_t)sd_.frame_box[3], sd_.conf};
+    queue_view(fb, acts[i].ids[0], d, t);
   }
+#ifdef BEST_VIEW_MS
+  improve_views(fb, t);
+#endif
   camera_release(fb);
 
   for (int i = 0; i < na; i++) {
@@ -229,40 +241,115 @@ void loop() {
         np++;
       }
       if (np) send(pkt_detect(pkt, NODE_ID, seq, false, t, p, np), "DETECT");
-    } else if (a.kind == sar::ActionKind::ROI) {
-      if (have_roi[i]) {
-        bool complete = send_roi(rois[i], a.ids[0]);
-#ifdef USE_STUB_DETECTOR
-        // Snapshot mode: one picture per boot, then camera off + deep sleep so the sensor does not heat up.
-        // A reset (base board RTS / RESET button) takes the next picture.
-        {  // also send the full view once (wired test only), so the operator can see the framing
-          camera_fb_t* full = esp_camera_fb_get();
-          if (full) {
-            static const char hx[] = "0123456789abcdef";
-            Serial.print("JPG ");
-            for (size_t k = 0; k < full->len; k++) {
-              Serial.write(hx[full->buf[k] >> 4]);
-              Serial.write(hx[full->buf[k] & 0xF]);
-            }
-            Serial.println();
-            esp_camera_fb_return(full);
-          }
-        }
-        Serial.println("picture sent, camera off, sleeping");
-        Serial.flush();
-        esp_camera_deinit();
-        if (CAM_PWDN >= 0) {
-          pinMode(CAM_PWDN, OUTPUT);
-          digitalWrite(CAM_PWDN, HIGH);  // sensor power-down
-        }
-        esp_deep_sleep_start();
-#endif
-        policy.on_roi_sent(a.ids[0], millis() / 1000.0f);  // ACK timer starts when sending really ended
-        if (complete) policy.on_roi_acked(a.ids[0]);
-        roi_free(&rois[i]);
-      }
-    } else {
+    } else if (a.kind == sar::ActionKind::LOST) {
       send(pkt_lost(pkt, NODE_ID, seq, a.ids[0], a.det.east_m, a.det.north_m, t), "LOST");
     }
+  }
+  send_due_views(t);
+}
+
+// ---------------------------------------------------------------- pictures
+// A picture request waits in a slot. Without BEST_VIEW_MS it is sent in the same frame (original behaviour).
+// With BEST_VIEW_MS the person is watched for that long and the clearest view (highest model confidence) is sent:
+// the same bytes on air, a better picture. The policy's ACK timer is held while we watch.
+struct ViewSlot {
+  bool used;
+  uint8_t id;
+  Roi roi;
+  float conf;
+  uint16_t colour;
+  uint8_t pose;
+  uint32_t due_ms;
+};
+static ViewSlot views[4];
+
+static ViewSlot* find_view(uint8_t id) {
+  for (auto& v : views)
+    if (v.used && v.id == id) return &v;
+  return nullptr;
+}
+
+static void queue_view(const camera_fb_t* fb, uint8_t id, const Detection& d, float t) {
+  if (find_view(id)) return;  // already watching this person
+  ViewSlot* v = nullptr;
+  for (auto& s : views)
+    if (!s.used) {
+      v = &s;
+      break;
+    }
+  if (!v || !roi_extract(fb, d, &v->roi)) return;
+  v->used = true;
+  v->id = id;
+  v->conf = d.conf;
+  v->colour = vision::dominant_colour(fb->buf, fb->width, fb->height, d.x, d.y, d.w, d.h);
+  v->pose = vision::pose_from_box(d.w, d.h);
+#ifdef BEST_VIEW_MS
+  v->due_ms = millis() + BEST_VIEW_MS;
+  Serial.printf("watching track %u for the best view (conf %.2f)\n", id, d.conf);
+#else
+  v->due_ms = millis();
+#endif
+  (void)t;
+}
+
+#ifdef BEST_VIEW_MS
+static void improve_views(const camera_fb_t* fb, float t) {
+  for (auto& v : views) {
+    if (!v.used) continue;
+    policy.on_roi_sent(v.id, t);  // still choosing: the ACK timer must not run out meanwhile
+    const sar::Track* tr = find_track(v.id);
+    if (!tr || tr->misses != 0 || tr->last_det.conf <= v.conf) continue;
+    const sar::Detection& sd_ = tr->last_det;
+    Detection d = {(uint16_t)sd_.frame_box[0], (uint16_t)sd_.frame_box[1], (uint16_t)sd_.frame_box[2],
+                   (uint16_t)sd_.frame_box[3], sd_.conf};
+    Roi better = {};
+    if (!roi_extract(fb, d, &better)) continue;
+    roi_free(&v.roi);
+    v.roi = better;
+    v.conf = d.conf;
+    v.colour = vision::dominant_colour(fb->buf, fb->width, fb->height, d.x, d.y, d.w, d.h);
+    v.pose = vision::pose_from_box(d.w, d.h);
+    Serial.printf("track %u: better view (conf %.2f)\n", v.id, d.conf);
+  }
+}
+#endif
+
+static void send_due_views(float t) {
+  for (auto& v : views) {
+    if (!v.used || (int32_t)(millis() - v.due_ms) < 0) continue;
+#ifdef SEND_DESCRIBE
+    send(pkt_describe(pkt, NODE_ID, seq, v.id, v.colour, v.pose), "DESCRIBE");
+#endif
+    bool complete = send_roi(v.roi, v.id);
+    (void)t;
+#ifdef USE_STUB_DETECTOR
+    // Snapshot mode: one picture per boot, then camera off + deep sleep so the sensor does not heat up.
+    // A reset (base board RTS / RESET button) takes the next picture.
+    {  // also send the full view once (wired test only), so the operator can see the framing
+      camera_fb_t* full = esp_camera_fb_get();
+      if (full) {
+        static const char hx[] = "0123456789abcdef";
+        Serial.print("JPG ");
+        for (size_t k = 0; k < full->len; k++) {
+          Serial.write(hx[full->buf[k] >> 4]);
+          Serial.write(hx[full->buf[k] & 0xF]);
+        }
+        Serial.println();
+        esp_camera_fb_return(full);
+      }
+    }
+    Serial.println("picture sent, camera off, sleeping");
+    Serial.flush();
+    esp_camera_deinit();
+    if (CAM_PWDN >= 0) {
+      pinMode(CAM_PWDN, OUTPUT);
+      digitalWrite(CAM_PWDN, HIGH);  // sensor power-down
+    }
+    esp_deep_sleep_start();
+#endif
+    policy.on_roi_sent(v.id, millis() / 1000.0f);  // ACK timer starts when sending really ended
+    if (complete) policy.on_roi_acked(v.id);
+    roi_free(&v.roi);
+    v.used = false;
   }
 }

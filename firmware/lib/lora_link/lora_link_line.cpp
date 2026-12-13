@@ -21,7 +21,9 @@
 #ifndef LINE_RX_PIN
 #define LINE_RX_PIN 15
 #endif
-#define LINE_BAUD 38400
+#ifndef LINE_BAUD
+#define LINE_BAUD 38400  // must match HOST_BAUD in the Uno's uno_modem build
+#endif
 #endif
 
 static char line[600];
@@ -38,9 +40,10 @@ static int hexval(char c) {
   return -1;
 }
 
-// Parses one complete line. Returns 1 for RX (stored in pending), 2 for TXDONE, 0 otherwise.
+// Parses one complete line. Returns 1 for RX (stored in pending), 2 for TXDONE, 3 for ERR, 0 otherwise.
 static int handle_line(const char* s) {
   if (strncmp(s, "TXDONE", 6) == 0) return 2;
+  if (strncmp(s, "ERR", 3) == 0) return 3;
   if (strncmp(s, "RX ", 3) != 0) return 0;
   char* p;
   float rssi = strtof(s + 3, &p);
@@ -60,7 +63,7 @@ static int handle_line(const char* s) {
   return 1;
 }
 
-// Reads whatever bytes are available; returns the type of the last complete line handled (0/1/2).
+// Reads whatever bytes are available; returns the type of the last complete line handled (0-3).
 static int pump() {
   int result = 0;
   while (LINE_PORT.available()) {
@@ -97,7 +100,9 @@ int16_t link_send(const uint8_t* data, size_t len) {
   // The modem answers TXDONE after the radio finished: keep the same blocking behaviour as a real radio.
   uint32_t t0 = millis();
   while (millis() - t0 < 12000) {
-    if (pump() == 2) return 0;
+    int r = pump();
+    if (r == 2) return 0;
+    if (r == 3) return -2;  // the modem rejected the line (garbled on the wire): fail now, the caller resends
     delay(1);
   }
   return -1;  // modem did not answer

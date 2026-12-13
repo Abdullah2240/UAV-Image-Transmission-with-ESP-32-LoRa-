@@ -32,4 +32,13 @@ struct SaliencyConfig {
 // rgb565be: camera frame, RGB565 big-endian (esp32-camera order). Returns candidates, highest confidence first.
 int saliency_detect(const uint8_t* rgb565be, int width, int height, const SaliencyConfig& cfg, Box* out, int max_out);
 
+// Main clothing colour inside box (x, y, w, h) of an RGB565 big-endian image, as RGB565. Looks at the middle of the
+// box (the torso, away from background at the edges) and picks the most common strong hue; if the person wears
+// neutral colours (white, grey, black), returns their average neutral tone instead.
+uint16_t dominant_colour(const uint8_t* rgb565be, int width, int height, int x, int y, int w, int h);
+
+// Posture from the box shape: clearly taller than wide = 1 (upright), clearly wider than tall = 2 (lying),
+// otherwise 0 (unknown: sitting, crouching, or seen straight from above).
+uint8_t pose_from_box(int w, int h);
+
 }  // namespace vision

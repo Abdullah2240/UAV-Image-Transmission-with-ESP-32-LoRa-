@@ -51,6 +51,7 @@ def test_values_are_clamped_not_wrapped():
     P.Hdr(node=1, seq=3, ack_req=False, quality=30, tile_w=32, tile_h=32, mode=0, part=0, n_parts=3, data=b"\xff\xd8" * 50),
     P.Ack(node=0, seq=4, ack_req=False, acked_seq=2, track=3, roi=1, bitmap=0xFFFF0001, rssi_dbm=-120, snr_db=-12.5),
     P.Lost(node=1, seq=5, ack_req=False, track=3, east_m=-3.5, north_m=8.0, t_s=60.0),
+    P.Describe(node=1, seq=6, ack_req=False, track=3, rgb565=0xF800, pose=P.POSE_LYING),
 ])
 def test_every_type_roundtrips(pkt):
     raw = P.encode(pkt)
@@ -74,10 +75,26 @@ def test_too_many_people_rejected():
         P.encode(P.Detect(node=0, seq=0, ack_req=False, t_s=0, people=people))
 
 
-def test_unknown_type_rejected():
-    with pytest.raises(ValueError):
-        P.decode(bytes([7 << 5, 0]))
+def test_malformed_bodies_rejected_as_value_error():
+    # all 8 types are now in use (7 = DESCRIBE), so a garbled body is what must be caught
+    for t in range(8):
+        with pytest.raises(ValueError):
+            P.decode(bytes([t << 5, 0, 1]))
 
 
 def test_ack_bitmap_helpers():
     assert P.missing_tiles(0b1011, 5) == [2, 4]
+
+
+def test_describe_is_6_bytes_and_names_colours():
+    raw = P.encode(P.Describe(node=1, seq=0, ack_req=False, track=2, rgb565=0x001F, pose=P.POSE_UPRIGHT))
+    assert len(raw) == 6
+    d = P.decode(raw)
+    assert d.rgb == (0, 0, 255)
+    assert P.colour_name(d.rgb) == "blue"
+    assert P.colour_name((230, 40, 30)) == "red"
+    assert P.colour_name((250, 140, 20)) == "orange"
+    assert P.colour_name((240, 240, 240)) == "white"
+    assert P.colour_name((20, 20, 20)) == "black"
+    assert P.colour_name((128, 128, 128)) == "grey"
+    assert P.colour_name((20, 40, 100)) == "dark blue"

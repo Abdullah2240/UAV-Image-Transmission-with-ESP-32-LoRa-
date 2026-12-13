@@ -20,7 +20,7 @@ Single source of truth for `protocol/packets.py` (ground station, simulation) an
 | 4 | ACK | ground → drone |
 | 5 | LOST | drone → ground |
 | 6 | HDR | drone → ground |
-| 7 | reserved | |
+| 7 | DESCRIBE | drone → ground |
 
 ## Bodies
 
@@ -44,6 +44,8 @@ Single source of truth for `protocol/packets.py` (ground station, simulation) an
 
 **LOST** — `track:u8, east_dm5:i16, north_dm5:i16, t_ds:u16` (7 B)
 
+**DESCRIBE** — what the person looks like, sent once per person just before their picture: `track:u8, colour:u16 (RGB565, main clothing colour), pose:u8 (0 unknown, 1 upright, 2 lying)` (4 B). Six bytes on air (≈ 36 ms at SF7) give a rescuer "red, lying down" even when no picture can be sent.
+
 ## Sizes (with header)
 
 | Packet | Bytes | SF7 airtime |
@@ -51,4 +53,5 @@ Single source of truth for `protocol/packets.py` (ground station, simulation) an
 | DETECT, 1 person | 13 | 46 ms |
 | DETECT, 3 people | 31 | 72 ms |
 | ACK | 11 | 46 ms |
+| DESCRIBE | 6 | 36 ms |
 | ROI_TILE, full | 255 | 400 ms |

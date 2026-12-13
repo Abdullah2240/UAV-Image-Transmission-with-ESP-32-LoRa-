@@ -46,6 +46,7 @@ def test_c_and_python_encoders_agree(output):
                               quality=30, n_tiles=15),
         "roi_tile": P.RoiTile(node=1, seq=2, ack_req=False, track=3, roi=1, index=4, data=bytes(range(200))),
         "lost": P.Lost(node=1, seq=5, ack_req=False, track=3, east_m=-3.5, north_m=8.0, t_s=60.0),
+        "describe": P.Describe(node=1, seq=6, ack_req=False, track=3, rgb565=0xF800, pose=P.POSE_LYING),
         "ack": P.Ack(node=0, seq=4, ack_req=False, acked_seq=2, track=3, roi=1, bitmap=0xFFFF0001, rssi_dbm=-120,
                      snr_db=-12.5),
     }

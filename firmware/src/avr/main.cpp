@@ -31,6 +31,9 @@
 #ifdef AVR_MODEM
 #include <SoftwareSerial.h>
 SoftwareSerial host(4, 5);  // D4 <- ESP32-CAM GPIO14 (TX), D5 -> divider -> ESP32-CAM GPIO15 (RX)
+#ifndef HOST_BAUD
+#define HOST_BAUD 38400  // must match LINE_BAUD in the camera's build
+#endif
 #endif
 
 static uint8_t buf[PKT_MAX_PAYLOAD];
@@ -67,8 +70,9 @@ static int16_t radio_rx(float& rssi, float& snr) {
 #ifdef AVR_MODEM
 // ---------------------------------------------------------------- modem: hex lines <-> radio
 static uint8_t txbuf[PKT_MAX_PAYLOAD];
-static uint16_t modem_sent = 0, modem_heard = 0;
+static uint16_t modem_sent = 0, modem_heard = 0, modem_bad = 0, modem_overflow = 0;
 static size_t txlen = 0;
+static uint16_t line_chars = 0;  // characters in the current line, to tell an empty line from a garbled one
 static uint8_t state = 0;  // 0 'T', 1 'X', 2 ' ', 3 hex, 9 skip to end of line
 static int8_t hi = -1;
 
@@ -82,7 +86,14 @@ static int hexval(char c) {
 static void feed(char c) {  // decodes "TX <hex>\n" without buffering the text (2 KB of RAM)
   if (c == '\r') return;
   if (c == '\n') {
-    if (state == 3 && txlen >= 2) {
+    bool valid = state == 3 && txlen >= 2 && hi < 0;
+    if (!valid && line_chars > 0) {  // garbled on the wire
+      modem_bad++;
+#ifdef MODEM_SAFE_LINES
+      host.println(F("ERR -3"));  // tell the camera at once instead of letting it wait 12 s for TXDONE
+#endif
+    }
+    if (valid) {
       uint32_t t0 = micros();
       int16_t st = radio_tx(txbuf, txlen);
       if (st == 0) {
@@ -97,8 +108,10 @@ static void feed(char c) {  // decodes "TX <hex>\n" without buffering the text (
     state = 0;
     txlen = 0;
     hi = -1;
+    line_chars = 0;
     return;
   }
+  line_chars++;
   switch (state) {
     case 0: state = c == 'T' ? 1 : 9; break;
     case 1: state = c == 'X' ? 2 : 9; break;
@@ -203,7 +216,7 @@ void setup() {
   Serial.begin(115200);
 #endif
 #ifdef AVR_MODEM
-  host.begin(38400);
+  host.begin(HOST_BAUD);
 #endif
   LoRa.setPins(10, 9, 2);
   int16_t st = LoRa.begin((long)(AVR_FREQ_MHZ * 1e6)) ? 0 : -1;
@@ -225,13 +238,30 @@ void setup() {
 
 void loop() {
   float rssi, snr;
+#ifndef AVR_MODEM
   int16_t n = radio_rx(rssi, snr);
+#endif
 #ifdef AVR_MODEM
+  // SoftwareSerial cannot receive while it transmits: a reply printed while the camera is sending a line
+  // garbles that line. So a received packet waits in the radio buffer until the camera's line is finished.
+  static int16_t n = 0;
+  static uint32_t last_char = 0;
+  static float held_rssi, held_snr;
+  if (n == 0) n = radio_rx(held_rssi, held_snr);
+#ifdef MODEM_SAFE_LINES
+  bool camera_idle = state == 0 && line_chars == 0 && millis() - last_char > 2;
+#else
+  bool camera_idle = true;  // original behaviour: answer at once
+#endif
+  rssi = held_rssi;
+  snr = held_snr;
   static uint32_t chars = 0, last_report = 0;
   while (host.available()) {
     chars++;
+    last_char = millis();
     feed((char)host.read());
   }
+  if (host.overflow()) modem_overflow++;
   if (millis() - last_report >= 3000) {  // USB diagnostics: is the ESP32-CAM talking to us?
     last_report = millis();
     Serial.print(F("MODEM chars from camera "));
@@ -239,9 +269,13 @@ void loop() {
     Serial.print(F(", packets sent "));
     Serial.print(modem_sent);
     Serial.print(F(", replies heard "));
-    Serial.println(modem_heard);
+    Serial.print(modem_heard);
+    Serial.print(F(", bad lines "));
+    Serial.print(modem_bad);
+    Serial.print(F(", overflows "));
+    Serial.println(modem_overflow);
   }
-  if (n > 0) {
+  if (n > 0 && camera_idle) {
     modem_heard++;
     host.print(F("RX "));
     host.print(rssi, 1);
@@ -250,6 +284,7 @@ void loop() {
     host.print(' ');
     print_hex(host, buf, (size_t)n);
     host.print('\n');
+    n = 0;
   }
 #elif defined(AVR_PING)
   (void)n;

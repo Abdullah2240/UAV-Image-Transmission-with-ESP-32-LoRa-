@@ -146,4 +146,66 @@ int saliency_detect(const uint8_t* px, int width, int height, const SaliencyConf
   return merge_boxes(out, n, 1.0f);  // just sorts by confidence
 }
 
+uint16_t dominant_colour(const uint8_t* img, int width, int height, int x, int y, int w, int h) {
+  // middle 50% of the box, clipped to the image
+  int x0 = x + w / 4, y0 = y + h / 4, x1 = x + w - w / 4, y1 = y + h - h / 4;
+  if (x0 < 0) x0 = 0;
+  if (y0 < 0) y0 = 0;
+  if (x1 > width) x1 = width;
+  if (y1 > height) y1 = height;
+  const int BINS = 12;
+  uint32_t cnt[BINS] = {}, sr[BINS] = {}, sg[BINS] = {}, sb[BINS] = {};
+  uint32_t ncnt = 0, nr = 0, ng = 0, nb = 0, total = 0;
+  for (int yy = y0; yy < y1; yy++)
+    for (int xx = x0; xx < x1; xx++) {
+      const uint8_t* p = img + ((size_t)yy * width + xx) * 2;
+      uint16_t v = (uint16_t)(p[0] << 8 | p[1]);
+      int r = (v >> 11) * 255 / 31, g = ((v >> 5) & 0x3F) * 255 / 63, b = (v & 0x1F) * 255 / 31;
+      int mx = r > g ? (r > b ? r : b) : (g > b ? g : b);
+      int mn = r < g ? (r < b ? r : b) : (g < b ? g : b);
+      total++;
+      if (mx >= 50 && (mx - mn) * 10 >= mx * 3) {  // saturation >= 0.3 and not too dark
+        int d = mx - mn, hue;                       // hue in degrees
+        if (mx == r) hue = (60 * (g - b) / d + 360) % 360;
+        else if (mx == g) hue = 60 * (b - r) / d + 120;
+        else hue = 60 * (r - g) / d + 240;
+        int bin = (hue * BINS / 360) % BINS;
+        cnt[bin]++;
+        sr[bin] += r;
+        sg[bin] += g;
+        sb[bin] += b;
+      } else {
+        ncnt++;
+        nr += r;
+        ng += g;
+        nb += b;
+      }
+    }
+  if (total == 0) return 0;
+  int best = 0;
+  for (int i = 1; i < BINS; i++)
+    if (cnt[i] > cnt[best]) best = i;
+  uint32_t r, g, b;
+  if (cnt[best] * 100 >= total * 15) {  // a strong colour covers at least 15% of the torso area
+    r = sr[best] / cnt[best];
+    g = sg[best] / cnt[best];
+    b = sb[best] / cnt[best];
+  } else if (ncnt) {
+    r = nr / ncnt;
+    g = ng / ncnt;
+    b = nb / ncnt;
+  } else {
+    r = sr[best] / cnt[best];
+    g = sg[best] / cnt[best];
+    b = sb[best] / cnt[best];
+  }
+  return (uint16_t)((r * 31 / 255) << 11 | (g * 63 / 255) << 5 | (b * 31 / 255));
+}
+
+uint8_t pose_from_box(int w, int h) {
+  if (h * 10 >= w * 14) return 1;  // h/w >= 1.4
+  if (w * 10 >= h * 14) return 2;  // w/h >= 1.4
+  return 0;
+}
+
 }  // namespace vision

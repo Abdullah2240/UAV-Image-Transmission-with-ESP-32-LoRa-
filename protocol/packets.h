@@ -5,7 +5,8 @@
 #include <stdint.h>
 #include <string.h>
 
-enum PktType { PKT_HELLO = 0, PKT_DETECT, PKT_ROI_INFO, PKT_ROI_TILE, PKT_ACK, PKT_LOST, PKT_HDR };
+enum PktType { PKT_HELLO = 0, PKT_DETECT, PKT_ROI_INFO, PKT_ROI_TILE, PKT_ACK, PKT_LOST, PKT_HDR, PKT_DESCRIBE };
+enum PktPose { POSE_UNKNOWN = 0, POSE_UPRIGHT, POSE_LYING };
 
 #define PKT_MAX_PAYLOAD 255
 #define PKT_MAX_TILE_DATA (PKT_MAX_PAYLOAD - 5)
@@ -114,6 +115,16 @@ static inline size_t pkt_lost(uint8_t* b, uint8_t node, uint8_t seq, uint8_t tra
   n += pkt_u16(b + n, pkt_pos(east_m));
   n += pkt_u16(b + n, pkt_pos(north_m));
   n += pkt_u16(b + n, pkt_ds(t_s));
+  return n;
+}
+
+// What a person looks like: main clothing colour (RGB565) and posture. 6 bytes with the header.
+static inline size_t pkt_describe(uint8_t* b, uint8_t node, uint8_t seq, uint8_t track, uint16_t rgb565,
+                                  uint8_t pose) {
+  size_t n = pkt_head(b, PKT_DESCRIBE, false, node, seq);
+  b[n++] = track;
+  n += pkt_u16(b + n, rgb565);
+  b[n++] = pose;
   return n;
 }
 

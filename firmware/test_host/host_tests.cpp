@@ -51,6 +51,9 @@ static void test_packets() {
   CHECK(pkt_roi_tile(b, 1, 2, false, 3, 1, 4, data, 251) == 0);
   n = pkt_lost(b, 1, 5, 3, -3.5f, 8.0f, 60.0f);
   print_pkt("lost", b, n);
+  n = pkt_describe(b, 1, 6, 3, 0xF800, POSE_LYING);
+  CHECK(n == 6);
+  print_pkt("describe", b, n);
   PktAck a = {2, 3, 1, 0xFFFF0001u, -120, -12.5f};
   n = pkt_ack(b, 0, 4, &a);
   CHECK(n == 11);
@@ -232,6 +235,17 @@ static void test_vision() {
   fill(img, 160, 0, 0, 160, 120, 120, 90, 60);
   fill(img, 160, 0, 0, 80, 120, 200, 200, 210);  // half the frame is a roof: too big, not a person
   CHECK(vision::saliency_detect(img, 160, 120, cfg, out, 4) == 0);
+
+  // clothing colour: red jacket on muddy water, box with background at its edges
+  fill(img, 160, 0, 0, 160, 120, 120, 90, 60);
+  fill(img, 160, 60, 30, 20, 40, 230, 40, 30);
+  uint16_t c = vision::dominant_colour(img, 160, 120, 55, 25, 30, 50);
+  CHECK((c >> 11) * 255 / 31 > 180 && ((c >> 5) & 0x3F) * 255 / 63 < 80);  // red
+  fill(img, 160, 60, 30, 20, 40, 235, 235, 235);  // white shirt: neutral tone
+  c = vision::dominant_colour(img, 160, 120, 55, 25, 30, 50);
+  CHECK((c >> 11) * 255 / 31 > 180 && (c & 0x1F) * 255 / 31 > 180);
+  CHECK(vision::dominant_colour(img, 160, 120, 200, 200, 10, 10) == 0);  // box outside the image
+  CHECK(vision::pose_from_box(20, 50) == 1 && vision::pose_from_box(50, 20) == 2 && vision::pose_from_box(40, 40) == 0);
 }
 
 int main() {

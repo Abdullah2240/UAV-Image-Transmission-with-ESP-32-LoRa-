@@ -4,7 +4,8 @@ from __future__ import annotations
 import struct
 from dataclasses import dataclass, field
 
-HELLO, DETECT, ROI_INFO, ROI_TILE, ACK, LOST, HDR = range(7)
+HELLO, DETECT, ROI_INFO, ROI_TILE, ACK, LOST, HDR, DESCRIBE = range(8)
+POSE_UNKNOWN, POSE_UPRIGHT, POSE_LYING = range(3)
 MAX_PAYLOAD = 255
 MAX_TILE_DATA = MAX_PAYLOAD - 5
 MAX_HDR_DATA = MAX_PAYLOAD - 8
@@ -99,7 +100,20 @@ class Lost(Header):
     t_s: float
 
 
-_TYPE = {Hello: HELLO, Detect: DETECT, RoiInfo: ROI_INFO, RoiTile: ROI_TILE, Ack: ACK, Lost: LOST, Hdr: HDR}
+@dataclass
+class Describe(Header):
+    """What a person looks like, in 4 bytes: main clothing colour and posture (sent once per person)."""
+    track: int
+    rgb565: int
+    pose: int
+
+    @property
+    def rgb(self) -> tuple[int, int, int]:
+        v = self.rgb565
+        return (v >> 11) * 255 // 31, (v >> 5 & 0x3F) * 255 // 63, (v & 0x1F) * 255 // 31
+
+
+_TYPE = {Hello: HELLO, Detect: DETECT, RoiInfo: ROI_INFO, RoiTile: ROI_TILE, Ack: ACK, Lost: LOST, Hdr: HDR, Describe: DESCRIBE}
 
 
 def _head(p: Header) -> bytes:
@@ -141,12 +155,22 @@ def encode(p: Header) -> bytes:
                            _clamp(p.snr_db * 4, -128, 127))
     elif isinstance(p, Lost):
         body = struct.pack(">BhhH", p.track, _pos(p.east_m), _pos(p.north_m), _ds(p.t_s))
+    elif isinstance(p, Describe):
+        body = struct.pack(">BHB", p.track, p.rgb565 & 0xFFFF, p.pose)
     else:
         raise TypeError(type(p))
     return h + body
 
 
 def decode(raw: bytes) -> Header:
+    """Bytes -> packet. Any malformed packet raises ValueError (the ground station skips those)."""
+    try:
+        return _decode(raw)
+    except struct.error as e:
+        raise ValueError(f"bad packet body: {e}") from None
+
+
+def _decode(raw: bytes) -> Header:
     if len(raw) < 2:
         raise ValueError("packet shorter than header")
     t, ack_req, node, seq, b = raw[0] >> 5, bool(raw[0] & 0x10), raw[0] & 0x0F, raw[1], raw[2:]
@@ -179,8 +203,36 @@ def decode(raw: bytes) -> Header:
     if t == LOST:
         tr, e, n, ds = struct.unpack(">BhhH", b)
         return Lost(**hd, track=tr, east_m=e / 2, north_m=n / 2, t_s=ds / 10)
+    if t == DESCRIBE:
+        tr, c, pose = struct.unpack(">BHB", b)
+        return Describe(**hd, track=tr, rgb565=c, pose=pose)
     raise ValueError(f"unknown packet type {t}")
 
 
 def missing_tiles(bitmap: int, n_tiles: int) -> list[int]:
     return [i for i in range(n_tiles) if not bitmap >> i & 1]
+
+
+_COLOUR_NAMES = [(0, "red"), (25, "orange"), (50, "yellow"), (75, "lime"), (150, "green"), (185, "cyan"),
+                 (215, "blue"), (265, "purple"), (300, "pink"), (340, "red")]
+
+
+def colour_name(rgb: tuple[int, int, int]) -> str:
+    """Plain colour word for a rescuer ("red", "dark blue", "white"...)."""
+    r, g, b = (c / 255 for c in rgb)
+    mx, mn = max(r, g, b), min(r, g, b)
+    s = 0 if mx == 0 else (mx - mn) / mx
+    if s < 0.25 or mx < 0.15:
+        return "black" if mx < 0.2 else "grey" if mx < 0.75 else "white"
+    if mx == r:
+        h = 60 * ((g - b) / (mx - mn) % 6)
+    elif mx == g:
+        h = 60 * ((b - r) / (mx - mn) + 2)
+    else:
+        h = 60 * ((r - g) / (mx - mn) + 4)
+    name = [n for start, n in _COLOUR_NAMES if h >= start][-1]
+    if name in ("orange", "red") and mx < 0.55:
+        name = "brown" if name == "orange" else "dark red"
+    elif mx < 0.45:
+        name = "dark " + name
+    return name
