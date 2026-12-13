@@ -38,3 +38,5 @@ firmware/hex/lg01_original_backup.hex
 .venv-espdet/
 .esp-detection/
 lab/overnight.log
+# recorded lab sessions contain pictures of people
+ground/recordings/

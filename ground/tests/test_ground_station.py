@@ -189,3 +189,39 @@ def test_acker_mirrors_ground_receiver():
     h = P.Hdr(node=1, seq=14, ack_req=True, quality=30, tile_w=32, tile_h=32, mode=0, part=0, n_parts=1, data=b"x")
     a = P.decode(ack.handle(h, -80.0, 7.0))
     assert (a.acked_seq, a.track, a.roi, a.bitmap) == (14, 0xFF, 0xFF, 0)
+
+
+def test_description_is_named_and_logged(tmp_path):
+    gs = G.GroundStation(tmp_path)
+    gs.handle(P.Describe(node=1, seq=0, ack_req=False, track=4, rgb565=0xF800, pose=P.POSE_LYING), -60, 9)
+    assert gs.described[4] == "red, lying down"
+    assert "4,red,#ff0000,lying down" in (tmp_path / "people.csv").read_text()
+
+
+def test_demo_gallery_lists_picture_with_description(tmp_path):
+    import demo
+
+    st = demo.DemoStation(tmp_path)
+    st.handle(P.Describe(node=1, seq=0, ack_req=False, track=3, rgb565=0x001F, pose=P.POSE_UPRIGHT), -60.0, 9.0)
+    for p in _roi_packets(_test_image()):
+        st.handle(p, -60.0, 9.0)
+    page = (tmp_path / "gallery.html").read_text(encoding="utf8")
+    assert "roi_t3_r7_x4.png" in page and "blue, upright" in page and "complete" in page
+    assert st.info["rois"][0]["bytes"] > 0
+
+
+def test_drone_restart_does_not_hide_new_pictures(tmp_path):
+    st = G.GroundStation(tmp_path)
+    hello = P.Hello(node=1, seq=0, ack_req=True, lat=33.0, lon=73.0, sf=7, frame_w=640, frame_h=480)
+    first = _test_image()
+    second = Image.fromarray(255 - np.asarray(first))
+    st.handle(hello, -60.0, 9.0)
+    for p in _roi_packets(first, track=1, roi=0):
+        st.handle(p, -60.0, 9.0)
+    a = st.finish_roi()
+    st.handle(hello, -60.0, 9.0)  # camera RESET: same track and roi numbers again
+    for p in _roi_packets(second, track=1, roi=0):
+        st.handle(p, -60.0, 9.0)
+    b = st.finish_roi()
+    assert a != b and a.exists() and b.exists()
+    assert np.abs(np.asarray(Image.open(b)).astype(int) - np.asarray(second).astype(int)).mean() < 12

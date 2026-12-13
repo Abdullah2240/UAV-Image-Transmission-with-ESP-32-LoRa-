@@ -3,7 +3,7 @@
 Usage:
   python ground_station.py --port COM5            # live, from the receiver board
   python ground_station.py --replay session.log   # replay a recorded session
-Output goes to ground/out/: roi_t<track>_r<roi>.png (x4 enlarged copy too), detections.csv, session.log
+Output goes to ground/out/: [s<n>_]roi_t<track>_r<roi>.png (s<n> = drone session n, counted by HELLO) (x4 enlarged copy too), detections.csv, session.log
 """
 from __future__ import annotations
 
@@ -93,6 +93,11 @@ class GroundStation:
         self._det = self.out / "detections.csv"
         if not self._det.exists():
             self._det.write_text("t_s,track,class,conf,east_m,north_m,vx,vy,w_m,h_m,rssi_dbm,snr_db\n")
+        self.described: dict[int, str] = {}  # track -> "red, lying down"
+        self.session = 0  # +1 at every HELLO: a restarted drone reuses track and roi numbers
+        self._people = self.out / "people.csv"
+        if not self._people.exists():
+            self._people.write_text("track,colour,rgb,pose\n")
         self._rois = self.out / "rois.csv"
         if not self._rois.exists():
             self._rois.write_text("track,roi,w,h,quality,n_tiles,missing,ground_conf\n")
@@ -103,6 +108,14 @@ class GroundStation:
 
     def handle(self, p, rssi: float, snr: float) -> None:
         if isinstance(p, P.Hello):
+            # The drone restarted: its track and roi numbers start again at 1 and 0, so pictures already finished
+            # under those numbers must not hide the new ones.
+            self.finish_roi()
+            self.session += 1
+            self.done.clear()
+            self.infos.clear()
+            self.buffers.clear()
+            self.described.clear()
             self.origin = (p.lat, p.lon)
             print(f"HELLO node {p.node}: origin {p.lat:.6f},{p.lon:.6f} SF{p.sf} frame {p.frame_w}x{p.frame_h}")
         elif isinstance(p, P.Hdr):
@@ -136,8 +149,18 @@ class GroundStation:
                                 rssi, snr])
                     print(f"DETECT t={p.t_s:.1f}s track {q.track} conf {q.conf:.2f} at E{q.east_m:+.1f} N{q.north_m:+.1f} m "
                           f"(rssi {rssi:.0f} dBm, snr {snr:.1f} dB)")
+        elif isinstance(p, P.Describe):
+            colour = P.colour_name(p.rgb)
+            pose = {P.POSE_UPRIGHT: "upright", P.POSE_LYING: "lying down"}.get(p.pose, "posture unclear")
+            self.described[p.track] = f"{colour}, {pose}"
+            with open(self._people, "a", newline="") as f:
+                csv.writer(f).writerow([p.track, colour, "#%02x%02x%02x" % p.rgb, pose])
+            print(f"DESCRIBE track {p.track}: wearing {colour}, {pose}")
         elif isinstance(p, P.Lost):
             print(f"LOST track {p.track} last at E{p.east_m:+.1f} N{p.north_m:+.1f} m")
+
+    def roi_stem(self, track: int, roi: int) -> str:
+        return (f"s{self.session}_" if self.session else "") + f"roi_t{track}_r{roi}"
 
     def finish_roi(self) -> Path | None:
         """Renders the current ROI (missing or undecodable tiles grey) and saves it. Returns the newest PNG path."""
@@ -163,9 +186,10 @@ class GroundStation:
                 self.last_missing.append(i)
                 continue
             canvas.paste(tile.convert("RGB"), ((i % cols) * r.tile, (i // cols) * r.tile))
-        path = self.out / f"roi_t{r.track}_r{r.roi}.png"
+        stem = f"{self.roi_stem(r.track, r.roi)}"
+        path = self.out / f"{stem}.png"
         canvas.save(path)
-        canvas.resize((r.w * 4, r.h * 4), Image.NEAREST).save(self.out / f"roi_t{r.track}_r{r.roi}_x4.png")
+        canvas.resize((r.w * 4, r.h * 4), Image.NEAREST).save(self.out / f"{stem}_x4.png")
         note = "no header yet" if hdr is None else f"missing tiles {self.last_missing}" if self.last_missing else "complete"
         conf = self.verifier(canvas) if self.verifier else float("nan")
         if self.verifier:
