@@ -12,6 +12,8 @@ Everything runs from a clone of this repo. Results (trained model, accuracy numb
 | Unattended (instead of 3–5) | `SARD_URL="…" bash lab/run_overnight.sh`: download, train, push; log in `lab/overnight.log` | 2–4 h |
 | 6. (Optional) model B | `bash lab/train_espdet.sh` | ≈ 1–2 h, only for an ESP32-S3 board |
 
+**Windows PC:** `powershell -ExecutionPolicy Bypass -File lab\run_windows_auto.ps1` does every step, including upload. Needs 50 GB free on the project's drive, Git, Python 3.12 and NVIDIA driver 570+. It resumes cut-off downloads and reuses a PyTorch already on the PC. Log: `lab\windows-run.log`.
+
 Run long steps inside `tmux` (`sudo apt install tmux`, then `tmux`, run the command, detach with Ctrl+B then D, re-attach with `tmux attach`) so closing the terminal or a network drop does not stop training.
 
 ## Before you start
