@@ -14,14 +14,17 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import random
+import re
 import shutil
 from pathlib import Path
 
-from PIL import Image
+from PIL import Image, ImageFile
 
 from prepare_dataset import parse_voc, tile_boxes
 
+ImageFile.LOAD_TRUNCATED_IMAGES = True  # one photo with missing last bytes must not stop an overnight run
 IMG_EXT = {".jpg", ".jpeg", ".png", ".bmp"}
 PERSON_LABELS = {"human", "person", "people", "pedestrian", "swimmer"}
 
@@ -39,9 +42,15 @@ def afo_boxes(sample: dict, width: int, height: int) -> list[tuple[int, int, int
     return out
 
 
-def afo_split(sample: dict, val_fraction: float = 0.1) -> str:
-    """Stable split from FiftyOne's per-sample random number."""
-    return "val" if sample.get("_rand", 0.5) < val_fraction else "train"
+def afo_val_files(samples: list[dict], val_fraction: float = 0.1) -> set[str]:
+    """Validation photos: the last 10% of every video. AFO has no split of its own and its photos are numbered
+    video frames (a_0, a_9, ... b0, ...), so a random split would put near-identical neighbours in both halves."""
+    videos: dict[str, list[tuple[int, str]]] = {}
+    for s in samples:
+        m = re.match(r"([a-z]+)_?(\d+)", Path(s["filepath"]).stem.lower())
+        video, frame = (m[1], int(m[2])) if m else ("", 0)
+        videos.setdefault(video, []).append((frame, s["filepath"]))
+    return {f for v in videos.values() for _, f in sorted(v)[-math.ceil(len(v) * val_fraction):]}
 
 
 def yolo_to_single_class(text: str) -> str:
@@ -131,13 +140,15 @@ def build_sard(root: Path, w: Writer) -> None:
 
 def build_afo(root: Path, w: Writer) -> None:
     samples = json.loads((root / "samples.json").read_text())["samples"]
+    val = afo_val_files(samples)
     for s in samples:
         img_path = root / s["filepath"]
         if not img_path.exists():
             continue
         with Image.open(img_path) as im:
             width, height = im.size
-        w.tiled("afo", img_path.stem, img_path, afo_boxes(s, width, height), afo_split(s))
+        w.tiled("afo", img_path.stem, img_path, afo_boxes(s, width, height),
+                "val" if s["filepath"] in val else "train")
 
 
 SOURCES = {"heridal": build_heridal, "sard": build_sard, "afo": build_afo}

@@ -14,9 +14,10 @@ def test_afo_boxes_keep_people_only_in_pixels():
     assert B.afo_boxes(s, 2000, 1000) == [(1000, 250, 1200, 450)]
 
 
-def test_afo_split_is_stable():
-    assert B.afo_split({"_rand": 0.05}) == "val"
-    assert B.afo_split({"_rand": 0.5}) == "train"
+def test_afo_val_is_the_end_of_every_video():
+    samples = [{"filepath": f"data/a_{i}.jpg", "_rand": 0.9999} for i in range(20)] + \
+              [{"filepath": f"data/b{i}.jpg", "_rand": 0.9999} for i in range(10)]
+    assert B.afo_val_files(samples) == {"data/a_18.jpg", "data/a_19.jpg", "data/b9.jpg"}
 
 
 def test_sard_labels_become_single_class():
