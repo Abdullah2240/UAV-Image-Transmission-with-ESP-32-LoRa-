@@ -39,3 +39,20 @@ def test_sard_build_end_to_end(tmp_path):
     B.build_sard(tmp_path / "sard", w)
     assert w.counts["sard"] == {"train_images": 1, "val_images": 1, "train_people": 1, "val_people": 1}
     assert (tmp_path / "out" / "labels" / "val" / "sard_a.txt").read_text() == "0 0.5 0.5 0.2 0.4\n"
+
+
+VOC = ("<annotation><size><width>1200</width><height>1100</height></size><object><name>person</name><bndbox>"
+       "<xmin>100</xmin><ymin>100</ymin><xmax>140</xmax><ymax>180</ymax></bndbox></object></annotation>")
+
+
+def test_heridal_ignores_macos_metadata_files(tmp_path):
+    # the Zenodo zip was made on a Mac: next to every file there is a binary "__MACOSX/.../._name" twin
+    for top, prefix, xml in (("voc", "", VOC.encode()), ("__MACOSX/voc", "._", b"\x00\x05\x16\x07\x00Mac OS X")):
+        (tmp_path / "raw" / top / "Annotations").mkdir(parents=True)
+        (tmp_path / "raw" / top / "JPEGImages").mkdir(parents=True)
+        (tmp_path / "raw" / top / "Annotations" / f"{prefix}train_A.xml").write_bytes(xml)
+        (tmp_path / "raw" / top / "JPEGImages" / f"{prefix}train_A.jpg").write_bytes(b"\x00\x05\x16\x07")
+    Image.new("RGB", (1200, 1100)).save(tmp_path / "raw" / "voc" / "JPEGImages" / "train_A.jpg")
+    w = B.Writer(tmp_path / "out", 1024, 256, 0.0)
+    B.build_heridal(tmp_path / "raw", w)
+    assert w.counts["heridal"]["train_people"] >= 1

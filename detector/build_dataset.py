@@ -54,6 +54,11 @@ def yolo_to_single_class(text: str) -> str:
     return "".join(l + "\n" for l in lines)
 
 
+def is_real(path: Path) -> bool:
+    """False for the binary "__MACOSX/.../._name" twins that zips made on a Mac contain (HERIDAL on Zenodo)."""
+    return "__MACOSX" not in path.parts and not path.name.startswith("._")
+
+
 def heridal_split(path: Path) -> str:
     return "val" if "test" in str(path).lower() else "train"
 
@@ -97,8 +102,8 @@ class Writer:
 # ------------------------------------------------------------------ sources
 
 def build_heridal(root: Path, w: Writer) -> None:
-    xmls = sorted(root.rglob("*.xml"))
-    images = {p.stem: p for p in root.rglob("*") if p.suffix.lower() in IMG_EXT}
+    xmls = sorted(p for p in root.rglob("*.xml") if is_real(p))
+    images = {p.stem: p for p in root.rglob("*") if p.suffix.lower() in IMG_EXT and is_real(p)}
     if not xmls:
         raise SystemExit(f"HERIDAL: no .xml annotations under {root}")
     for xml in xmls:
@@ -106,7 +111,7 @@ def build_heridal(root: Path, w: Writer) -> None:
         if img is None:
             continue
         _, boxes = parse_voc(xml)
-        w.tiled("heridal", xml.stem, img, boxes, heridal_split(xml))
+        w.tiled("heridal", xml.stem, img, boxes, heridal_split(xml.relative_to(root)))  # relative: a "test" in the folder above must not count
 
 
 def build_sard(root: Path, w: Writer) -> None:
