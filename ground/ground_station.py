@@ -21,6 +21,18 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "protocol"))
 import packets as P  # noqa: E402
 
 GREY = (128, 128, 128)
+
+# The AI-Thinker OV5640 at 10 MHz XCLK has a fixed green cast: its auto white balance never converges at that
+# clock, and raising the clock to 20 MHz (which does fix it) overheats the board, so it is corrected here
+# instead. Measured 2026-12-15 over a full frame of a neutral scene: R 102.7 G 122.1 B 109.2, mean 111.3.
+# These gains pull the channels back to that mean, so overall brightness is unchanged and little clips.
+COLOUR_GAIN = (111.3 / 102.7, 111.3 / 122.1, 111.3 / 109.2)  # ~ (1.08, 0.91, 1.02)
+
+
+def colour_fix(img: "Image.Image") -> "Image.Image":
+    """Undoes the camera's fixed green cast. Apply per tile, never to the grey 'missing tile' filler."""
+    return Image.merge("RGB", [ch.point(lambda v, g=g: min(255, round(v * g)))
+                               for ch, g in zip(img.split(), COLOUR_GAIN)])
 EOI = b"\xff\xd9"
 
 
@@ -70,10 +82,12 @@ class Acker:
 
 
 class GroundStation:
-    def __init__(self, out_dir: Path, verifier=None):
-        """verifier: optional callable(PIL.Image) -> person confidence, run on every rebuilt ROI."""
+    def __init__(self, out_dir: Path, verifier=None, fix_colour: bool = True):
+        """verifier: optional callable(PIL.Image) -> person confidence, run on every rebuilt ROI.
+        fix_colour: correct the camera's green cast (COLOUR_GAIN); False saves the pixels as received."""
         self.out = Path(out_dir)
         self.verifier = verifier
+        self.fix_colour = fix_colour
         self.out.mkdir(parents=True, exist_ok=True)
         self._hdr_dir = self.out / "headers"
         self._hdr_dir.mkdir(exist_ok=True)
@@ -185,7 +199,10 @@ class GroundStation:
             except OSError:  # corrupted tile data
                 self.last_missing.append(i)
                 continue
-            canvas.paste(tile.convert("RGB"), ((i % cols) * r.tile, (i // cols) * r.tile))
+            patch = tile.convert("RGB")
+            if self.fix_colour:
+                patch = colour_fix(patch)  # per tile: the grey filler for missing tiles must stay neutral
+            canvas.paste(patch, ((i % cols) * r.tile, (i // cols) * r.tile))
         stem = f"{self.roi_stem(r.track, r.roi)}"
         path = self.out / f"{stem}.png"
         canvas.save(path)
@@ -250,8 +267,10 @@ def main():
     ap.add_argument("--out", type=Path, default=Path(__file__).resolve().parent / "out")
     ap.add_argument("--verify", metavar="WEIGHTS",
                     help="run a YOLO model (yolo11n.pt or detector/runs/.../best.pt) on each rebuilt ROI")
+    ap.add_argument("--raw-colour", action="store_true",
+                    help="save the pixels exactly as received, without correcting the camera's green cast")
     a = ap.parse_args()
-    st = GroundStation(a.out, yolo_verifier(a.verify) if a.verify else None)
+    st = GroundStation(a.out, yolo_verifier(a.verify) if a.verify else None, fix_colour=not a.raw_colour)
     ser = _open_serial(a.port or a.direct, a.baud) if (a.port or a.direct) else None
     if ser:
         lines = _lines(ser)
