@@ -67,6 +67,8 @@ def main():
     ap.add_argument("--device", default=None, help="0 (GPU), cpu, ... (default: auto)")
     ap.add_argument("--name", default=None, help="results folder name (default: sar_<model>)")
     ap.add_argument("--export", action="store_true")
+    ap.add_argument("--cache", choices=["no", "disk", "ram"], default="no",
+                    help="disk: keep decoded photos next to the originals so loading without worker processes stays fast")
     ap.add_argument("--pin-memory", choices=["auto", "on", "off"], default="auto",
                     help="auto = off on Windows (pinning crashed there), on elsewhere")
     a = ap.parse_args()
@@ -81,7 +83,7 @@ def main():
         no_pinned_memory()
     model = YOLO(a.model)
     model.train(data=str(a.data / "sar.yaml"), imgsz=a.imgsz, epochs=a.epochs, batch=a.batch, device=a.device,
-                workers=a.workers, project=str(run_dir), name=name, exist_ok=True, single_cls=True,
+                workers=a.workers, cache=False if a.cache == "no" else a.cache, project=str(run_dir), name=name, exist_ok=True, single_cls=True,
                 mosaic=1.0, scale=0.5, fliplr=0.5, flipud=0.5, degrees=10, patience=20, seed=0)
     train_dir = run_dir / name
     best = YOLO(train_dir / "weights" / "best.pt")
