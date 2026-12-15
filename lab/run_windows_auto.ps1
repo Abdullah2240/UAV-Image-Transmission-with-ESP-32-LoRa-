@@ -18,6 +18,23 @@ New-Item -ItemType Directory -Force $tmp | Out-Null
 $env:TEMP = $tmp; $env:TMP = $tmp; $env:PIP_CACHE_DIR = "$tmp\pip"
 $env:PIP_RESUME_RETRIES = '1000'; $env:PIP_RETRIES = '50'; $env:PIP_TIMEOUT = '60'
 
+Write-Host '== 0. Checks before anything long starts' -ForegroundColor Cyan
+$bad = @()
+if (-not (git config user.name)) { $bad += 'Git name not set:   git config --global user.name "Abdullah2240"' }
+if (-not (git config user.email)) { $bad += 'Git email not set:  git config --global user.email "<your GitHub email>"' }
+if (git status --porcelain --untracked-files=no) { $bad += 'Project files were edited on this PC (the upload would fail):  git stash' }
+if (-not (Get-Command nvidia-smi -ErrorAction SilentlyContinue)) { $bad += 'NVIDIA driver missing: install it from nvidia.com, then restart' }
+else {
+  $drv = [int](((nvidia-smi --query-gpu=driver_version --format=csv,noheader) | Select-Object -First 1).Split('.')[0])
+  if ($drv -lt 570) { $bad += "NVIDIA driver $drv is too old: install 570 or newer, then restart" }
+}
+if ($bad) {
+  Write-Host 'STOP: fix these first, then paste/run this again:' -ForegroundColor Red
+  $bad | ForEach-Object { Write-Host "   $_" -ForegroundColor Red }
+  return
+}
+Write-Host '   Git name, email, project files, graphics driver: OK' -ForegroundColor Green
+
 Write-Host '== 1. GitHub login (a sign-in window may open)' -ForegroundColor Cyan
 git remote set-url origin https://Abdullah2240@github.com/Abdullah2240/UAV-Image-Transmission-with-ESP-32-LoRa-.git
 git push --dry-run
@@ -79,8 +96,10 @@ Write-Host '== 4. Everything else: second dataset, training, upload' -Foreground
 foreach ($try in 1..20) {
   powershell -ExecutionPolicy Bypass -File lab\run_windows.ps1
   if ($LASTEXITCODE -eq 0) { Write-Host 'ALL DONE' -ForegroundColor Green; return }
-  if (Test-Path detector\data\sar\summary.json) { break }
-  Write-Host "try $try stopped before the data was ready, trying again in 20 s..."; Start-Sleep 20
+  # only a cut-off download is worth another try; anything else needs a person
+  $last = Get-Content lab\windows-run.log -Tail 40 -ErrorAction SilentlyContinue | Out-String
+  if ($last -notmatch 'download failed|install failed|upgrade failed|unzip failed|Connection|timed out|10054') { break }
+  Write-Host "try $try : a download was cut off, trying again in 20 s..."; Start-Sleep 20
 }
-Write-Host 'STOPPED: send a photo of the red text above' -ForegroundColor Red
+Write-Host 'STOPPED: this is not a network problem, retrying will not help. Send a photo of the red text above.' -ForegroundColor Red
 }
