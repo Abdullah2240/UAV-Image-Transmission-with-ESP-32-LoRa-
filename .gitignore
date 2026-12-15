@@ -40,3 +40,6 @@ firmware/hex/lg01_original_backup.hex
 lab/overnight.log
 # recorded lab sessions contain pictures of people
 ground/recordings/
+
+# Personal study material, not part of the project
+for-saniya-explanation/

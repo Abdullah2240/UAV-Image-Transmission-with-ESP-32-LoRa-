@@ -23,7 +23,10 @@ esp_err_t camera_begin() {
   c.pin_vsync = CAM_VSYNC;
   c.pin_href = CAM_HREF;
   c.pin_pclk = CAM_PCLK;
-  c.xclk_freq_hz = 10000000;  // 10 MHz: less heat than 20 MHz, still well above the frame rate we need
+  c.xclk_freq_hz = 10000000;  // 10 MHz: less heat than 20 MHz, still well above the frame rate we need.
+                              // Do not raise this to fix the green cast. 20 MHz was tried on 15 Dec 2026: it
+                              // did fix the colour, but the board became too hot to hold and the camera stopped
+                              // transmitting after a few minutes (HELLO + one DETECT, then silence).
   c.ledc_timer = LEDC_TIMER_0;
   c.ledc_channel = LEDC_CHANNEL_0;
   c.pixel_format = PIXFORMAT_JPEG;
@@ -40,9 +43,20 @@ esp_err_t camera_begin() {
   }
   esp_err_t err = esp_camera_init(&c);
   if (err != ESP_OK) return err;
+  // White balance. Mean green excess over a full frame, measured 2026-12-15 on this OV5640:
+  //   10 MHz, no white balance        +10.8      10 MHz, office preset (wb_mode 3)  +11.3
+  //   10 MHz, auto (this setting)     +10.1      20 MHz, auto                        -2.9
+  // So at 10 MHz the cast survives whatever we do here: auto never converges and the office preset lifted blue
+  // without fixing the under-gained red. These calls are kept because they are no worse than stock and cost
+  // nothing; the cast itself is still open (correct it on the ground, or set manual red/blue gains).
+  if (sensor_t* s = esp_camera_sensor_get()) {
+    s->set_whitebal(s, 1);   // white balance block on
+    s->set_awb_gain(s, 1);   // and its gain stage
+    s->set_wb_mode(s, 0);    // 0 auto, 1 sunny, 2 cloudy, 3 office, 4 home
+  }
   // Let auto-exposure / white balance settle: the first frames after power-up are dark and striped.
   uint32_t t0 = millis();
-  while (millis() - t0 < 1500) {
+  while (millis() - t0 < 2500) {
     camera_fb_t* fb = esp_camera_fb_get();
     if (fb) esp_camera_fb_return(fb);
   }
