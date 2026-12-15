@@ -21,6 +21,22 @@ from ultralytics import YOLO
 HERE = Path(__file__).resolve().parent
 
 
+def no_pinned_memory() -> None:
+    """Loads batches without pinned memory. On the Windows lab PC pinning crashed the first epoch with
+    "CUDA error: resource already mapped" in the pin-memory thread; without it training is barely slower."""
+    import ultralytics.data.build as build
+    import ultralytics.models.yolo.detect.train as detect_train
+
+    original = build.build_dataloader
+
+    def build_dataloader(*args, **kwargs):
+        kwargs["pin_memory"] = False
+        return original(*args, **kwargs)
+
+    build.build_dataloader = build_dataloader
+    detect_train.build_dataloader = build_dataloader
+
+
 def per_source_val(model, data_dir: Path, imgsz: int) -> dict:
     """Validates on each source's val images separately (HERIDAL / SARD numbers comparable with papers)."""
     out = {}
@@ -51,6 +67,8 @@ def main():
     ap.add_argument("--device", default=None, help="0 (GPU), cpu, ... (default: auto)")
     ap.add_argument("--name", default=None, help="results folder name (default: sar_<model>)")
     ap.add_argument("--export", action="store_true")
+    ap.add_argument("--pin-memory", choices=["auto", "on", "off"], default="auto",
+                    help="auto = off on Windows (pinning crashed there), on elsewhere")
     a = ap.parse_args()
     name = a.name or "sar_" + Path(a.model).stem
     run_dir, res_dir = HERE / "runs", HERE / "results" / name
@@ -59,6 +77,8 @@ def main():
         print("exported", path)
         return
 
+    if a.pin_memory == "off" or (a.pin_memory == "auto" and sys.platform == "win32"):
+        no_pinned_memory()
     model = YOLO(a.model)
     model.train(data=str(a.data / "sar.yaml"), imgsz=a.imgsz, epochs=a.epochs, batch=a.batch, device=a.device,
                 workers=a.workers, project=str(run_dir), name=name, exist_ok=True, single_cls=True,
