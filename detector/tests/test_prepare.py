@@ -49,3 +49,12 @@ def test_calibration_set_copies_n_images(tmp_path):
     (src / "label.txt").write_text("0 0.5 0.5 0.1 0.1")
     assert make_calibration_set(src, tmp_path / "calib", n=3) == 3
     assert len(list((tmp_path / "calib").glob("*.jpg"))) == 3
+
+
+def test_parse_voc_tolerates_missing_size_and_broken_objects(tmp_path):
+    # some HERIDAL labels have no <size>, and a label file may hold an object without a box
+    p = tmp_path / "a.xml"
+    p.write_text("<annotation><object><name>human</name><bndbox><xmin>1</xmin><ymin>2</ymin><xmax>30</xmax>"
+                 "<ymax>40</ymax></bndbox></object><object><name>human</name></object><object/></annotation>")
+    size, boxes = parse_voc(p)
+    assert size is None and boxes == [(1, 2, 30, 40)]

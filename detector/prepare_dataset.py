@@ -18,17 +18,25 @@ from PIL import Image
 PERSON_NAMES = {"human", "person", "people", "pedestrian"}
 
 
-def parse_voc(xml_path: Path) -> tuple[tuple[int, int], list[tuple[int, int, int, int]]]:
+def parse_voc(xml_path: Path) -> tuple[tuple[int, int] | None, list[tuple[int, int, int, int]]]:
+    """(image size or None if the file does not say, person boxes). Objects without a name or box are skipped:
+    some HERIDAL label files have no <size>, and one bad entry must not stop a build of thousands of files."""
     root = ET.parse(xml_path).getroot()
     size = root.find("size")
-    w, h = int(size.find("width").text), int(size.find("height").text)
+    try:
+        wh = (int(size.find("width").text), int(size.find("height").text))
+    except (AttributeError, TypeError, ValueError):
+        wh = None
     boxes = []
     for obj in root.iter("object"):
-        if obj.find("name").text.strip().lower() not in PERSON_NAMES:
+        name, b = obj.findtext("name"), obj.find("bndbox")
+        if not name or name.strip().lower() not in PERSON_NAMES or b is None:
             continue
-        b = obj.find("bndbox")
-        boxes.append(tuple(int(float(b.find(k).text)) for k in ("xmin", "ymin", "xmax", "ymax")))
-    return (w, h), boxes
+        try:
+            boxes.append(tuple(int(float(b.find(k).text)) for k in ("xmin", "ymin", "xmax", "ymax")))
+        except (AttributeError, TypeError, ValueError):
+            continue
+    return wh, boxes
 
 
 def _starts(length: int, tile: int, stride: int) -> list[int]:
@@ -80,6 +88,9 @@ def main():
             print("no image for", xml.name)
             continue
         size, boxes = parse_voc(xml)
+        if size is None:
+            with Image.open(img_path) as im:
+                size = im.size
         img = Image.open(img_path).convert("RGB")
         for (x0, y0), labels in tile_boxes(size, boxes, a.tile, a.overlap).items():
             if not labels and rng.random() > a.neg_ratio:
