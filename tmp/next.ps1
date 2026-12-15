@@ -1,5 +1,5 @@
 # Current step (15 Dec, 2nd try): the photos are prepared, so go straight to training, then upload the results.
-# Fixes: no pinned memory on Windows; if training still fails it retries once with workers 0; the log is
+# Fixes: batch 16 (32 ran out of graphics memory); no pinned memory on Windows; if training still fails it retries once with workers 0; the log is
 # pushed to branch lab-log right after training ends or fails.
 # While it runs, progress goes to the GitHub branch "lab-log" every 10 minutes (log tail, rounds done, GPU).
 Set-Location (Split-Path $PSScriptRoot -Parent)
@@ -44,15 +44,19 @@ $reporter = Start-Job -ArgumentList $root, $log, $pushStatus.ToString() -ScriptB
 Write-Host 'Progress reporter started (GitHub branch lab-log, every 10 min).' -ForegroundColor Green
 
 $code = 1
-foreach ($workers in 4, 0) {  # 0 = load photos in the main process: slower, but avoids loader-thread CUDA errors
-  Write-Host "== Training with $workers loader workers, $(Get-Date)   (output also in lab\train-output.log)" -ForegroundColor Cyan
+# Try 1: batch 16 (32 ran out of graphics memory on 15 Dec). Try 2: batch 8, photos loaded in the main process.
+foreach ($try in @(@{batch = 16; workers = 4}, @{batch = 8; workers = 0})) {
+  $batch = $try.batch; $workers = $try.workers
+  Write-Host 'Graphics card before training (other programs listed here also use its memory):'
+  nvidia-smi --query-compute-apps=pid,process_name,used_memory --format=csv
+  Write-Host "== Training, batch $batch, $workers loader workers, $(Get-Date)   (output also in lab\train-output.log)" -ForegroundColor Cyan
   Push-Location detector
-  & $py train.py --device 0 --epochs 100 --batch 32 --workers $workers --name sar_yolo11n 2>&1 | Tee-Object -FilePath $log
+  & $py train.py --device 0 --epochs 100 --batch $batch --workers $workers --name sar_yolo11n 2>&1 | Tee-Object -FilePath $log
   $code = $LASTEXITCODE
   Pop-Location
-  & $pushStatus $root $log $(if ($code -eq 0) { 'training finished' } else { "training failed (workers $workers)" })
+  & $pushStatus $root $log $(if ($code -eq 0) { 'training finished' } else { "training failed (batch $batch, workers $workers)" })
   if ($code -eq 0) { break }
-  Copy-Item $log "$log.workers$workers" -Force
+  Copy-Item $log "$log.batch$batch" -Force
 }
 if ($code -ne 0) {
   Write-Host 'STOP: training failed twice. The error is on GitHub branch lab-log (output-tail.txt).' -ForegroundColor Red
