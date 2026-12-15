@@ -1,0 +1,892 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Combined Rig Pinout</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wght@500;600;700&family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500;600&display=swap">
+</head>
+<body>
+
+<style>
+  :root {
+    --ground: #F1F4F6;
+    --surface: #FFFFFF;
+    --surface-2: #E9EEF1;
+    --rule: #CBD5DB;
+    --rule-soft: #DFE6EA;
+    --ink: #15181C;
+    --ink-2: #35424A;
+    --muted: #5E6B73;
+    --copper: #AE5E28;
+    --copper-soft: #F4E3D7;
+    --signal: #0B6E7F;
+    --signal-soft: #DCEDF1;
+    --danger: #A81F17;
+    --danger-soft: #F7E0DE;
+    --ok: #256B44;
+    --ok-soft: #DDEDE3;
+
+    --wire-red: #C1392B;
+    --wire-black: #2A2F33;
+    --wire-blue: #1F6FB2;
+    --wire-yellow: #C99A06;
+
+    --f-display: "Archivo", "Helvetica Neue", Arial, sans-serif;
+    --f-body: "IBM Plex Sans", "Segoe UI", system-ui, sans-serif;
+    --f-mono: "IBM Plex Mono", ui-monospace, "Cascadia Mono", Consolas, monospace;
+
+    --pad: clamp(1rem, 3.5vw, 2.75rem);
+    --maxw: 78rem;
+  }
+
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --ground: #0F1215;
+      --surface: #161B1F;
+      --surface-2: #1E252A;
+      --rule: #2C353B;
+      --rule-soft: #222A2F;
+      --ink: #E7EDF0;
+      --ink-2: #BBC7CE;
+      --muted: #8E9BA3;
+      --copper: #E08B52;
+      --copper-soft: #3A2415;
+      --signal: #5BC0D0;
+      --signal-soft: #10303A;
+      --danger: #F08A80;
+      --danger-soft: #3A1A17;
+      --ok: #7FC79B;
+      --ok-soft: #16301F;
+
+      --wire-red: #E8695A;
+      --wire-black: #9AA5AC;
+      --wire-blue: #68AEE6;
+      --wire-yellow: #E3C04A;
+    }
+  }
+
+  :root[data-theme="dark"] {
+    --ground: #0F1215;
+    --surface: #161B1F;
+    --surface-2: #1E252A;
+    --rule: #2C353B;
+    --rule-soft: #222A2F;
+    --ink: #E7EDF0;
+    --ink-2: #BBC7CE;
+    --muted: #8E9BA3;
+    --copper: #E08B52;
+    --copper-soft: #3A2415;
+    --signal: #5BC0D0;
+    --signal-soft: #10303A;
+    --danger: #F08A80;
+    --danger-soft: #3A1A17;
+    --ok: #7FC79B;
+    --ok-soft: #16301F;
+
+    --wire-red: #E8695A;
+    --wire-black: #9AA5AC;
+    --wire-blue: #68AEE6;
+    --wire-yellow: #E3C04A;
+  }
+
+  * { box-sizing: border-box; }
+
+  body {
+    margin: 0;
+    background: var(--ground);
+    color: var(--ink);
+    font-family: var(--f-body);
+    font-size: 16px;
+    line-height: 1.6;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  .wrap { max-width: var(--maxw); margin: 0 auto; padding: 0 var(--pad); }
+
+  /* ---------- masthead ---------- */
+  .masthead {
+    border-bottom: 1px solid var(--rule);
+    background: var(--surface);
+    padding: clamp(2rem, 5vw, 3.25rem) 0 clamp(1.5rem, 3vw, 2rem);
+  }
+  .eyebrow {
+    font-family: var(--f-mono);
+    font-size: 0.7rem;
+    letter-spacing: 0.14em;
+    text-transform: uppercase;
+    color: var(--copper);
+    margin: 0 0 0.9rem;
+  }
+  h1 {
+    font-family: var(--f-display);
+    font-weight: 700;
+    font-size: clamp(2rem, 5.6vw, 3.4rem);
+    line-height: 1.02;
+    letter-spacing: -0.025em;
+    margin: 0 0 0.75rem;
+    text-wrap: balance;
+  }
+  .standfirst {
+    margin: 0;
+    max-width: 60ch;
+    font-size: clamp(1rem, 1.9vw, 1.1rem);
+    color: var(--ink-2);
+  }
+  .meta-strip {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem 2rem;
+    margin-top: 1.6rem;
+    padding-top: 1.25rem;
+    border-top: 1px solid var(--rule-soft);
+    font-family: var(--f-mono);
+    font-size: 0.78rem;
+    color: var(--muted);
+  }
+  .meta-strip b { color: var(--ink); font-weight: 500; }
+
+  /* ---------- nav ---------- */
+  nav {
+    position: sticky;
+    top: 0;
+    z-index: 20;
+    background: var(--ground);
+    border-bottom: 1px solid var(--rule);
+  }
+  .nav-inner {
+    max-width: var(--maxw);
+    margin: 0 auto;
+    padding: 0 var(--pad);
+    display: flex;
+    gap: 0.3rem;
+    overflow-x: auto;
+    scrollbar-width: thin;
+  }
+  nav a {
+    flex: 0 0 auto;
+    padding: 0.8rem 0.65rem;
+    font-family: var(--f-mono);
+    font-size: 0.74rem;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    color: var(--muted);
+    text-decoration: none;
+    border-bottom: 2px solid transparent;
+    white-space: nowrap;
+  }
+  nav a:hover { color: var(--copper); border-bottom-color: var(--copper); }
+  nav a:focus-visible { outline: 2px solid var(--signal); outline-offset: -2px; }
+
+  /* ---------- sections ---------- */
+  section { padding: clamp(2.25rem, 5vw, 3.5rem) 0; border-bottom: 1px solid var(--rule-soft); }
+  section:last-of-type { border-bottom: 0; }
+
+  .sec-head { display: flex; align-items: baseline; gap: 0.9rem; margin-bottom: 1.4rem; }
+  .sec-num {
+    font-family: var(--f-mono);
+    font-size: 0.8rem;
+    font-weight: 600;
+    color: var(--copper);
+    padding-top: 0.35rem;
+    flex: 0 0 auto;
+  }
+  h2 {
+    font-family: var(--f-display);
+    font-weight: 600;
+    font-size: clamp(1.3rem, 3.2vw, 1.85rem);
+    letter-spacing: -0.015em;
+    margin: 0;
+    text-wrap: balance;
+  }
+  h3 {
+    font-family: var(--f-display);
+    font-weight: 600;
+    font-size: 1.02rem;
+    letter-spacing: 0.005em;
+    margin: 2rem 0 0.75rem;
+  }
+  h3:first-of-type { margin-top: 0; }
+  p { margin: 0 0 1rem; max-width: 70ch; }
+  p.lead { color: var(--ink-2); max-width: 68ch; }
+  ul, ol { max-width: 70ch; padding-left: 1.2rem; }
+  li { margin-bottom: 0.4rem; }
+  code {
+    font-family: var(--f-mono);
+    font-size: 0.86em;
+    background: var(--surface-2);
+    padding: 0.1em 0.36em;
+    border-radius: 3px;
+    color: var(--ink);
+  }
+  a { color: var(--signal); }
+
+  /* ---------- tables ---------- */
+  .scroller {
+    overflow-x: auto;
+    border: 1px solid var(--rule);
+    background: var(--surface);
+    margin-bottom: 1.25rem;
+  }
+  table { border-collapse: collapse; width: 100%; min-width: 34rem; font-size: 0.875rem; }
+  thead th {
+    background: var(--surface-2);
+    font-family: var(--f-mono);
+    font-size: 0.68rem;
+    letter-spacing: 0.09em;
+    text-transform: uppercase;
+    font-weight: 600;
+    color: var(--muted);
+    text-align: left;
+    padding: 0.6rem 0.75rem;
+    border-bottom: 1px solid var(--rule);
+    white-space: nowrap;
+  }
+  tbody td {
+    padding: 0.62rem 0.75rem;
+    border-bottom: 1px solid var(--rule-soft);
+    vertical-align: top;
+  }
+  tbody tr:last-child td { border-bottom: 0; }
+  td.pin, td.num { font-family: var(--f-mono); font-weight: 500; white-space: nowrap; font-variant-numeric: tabular-nums; }
+  td.num { color: var(--muted); }
+  .note-cell { color: var(--ink-2); font-size: 0.84rem; }
+
+  /* ---------- chips ---------- */
+  .chip {
+    display: inline-block;
+    font-family: var(--f-mono);
+    font-size: 0.64rem;
+    font-weight: 600;
+    letter-spacing: 0.07em;
+    text-transform: uppercase;
+    padding: 0.2rem 0.45rem;
+    border-radius: 2px;
+    white-space: nowrap;
+    border: 1px solid transparent;
+  }
+  .c-wired   { background: var(--copper-soft); color: var(--copper); border-color: var(--copper); }
+  .c-free    { background: var(--surface-2);   color: var(--muted);  border-color: var(--rule); }
+  .c-keep    { background: var(--danger-soft); color: var(--danger); border-color: var(--danger); }
+  .c-int     { background: var(--signal-soft); color: var(--signal); border-color: var(--signal); }
+  .c-flash   { background: var(--ok-soft);     color: var(--ok);     border-color: var(--ok); }
+
+  /* ---------- wire dot ---------- */
+  .dot {
+    display: inline-block;
+    width: 0.7rem; height: 0.7rem;
+    border-radius: 50%;
+    margin-right: 0.45rem;
+    vertical-align: -1px;
+    border: 1px solid rgba(0,0,0,0.25);
+  }
+  .d-red { background: var(--wire-red); }
+  .d-black { background: var(--wire-black); }
+  .d-blue { background: var(--wire-blue); }
+  .d-yellow { background: var(--wire-yellow); }
+
+  /* ---------- callouts ---------- */
+  .callout {
+    border-left: 3px solid var(--copper);
+    background: var(--surface);
+    padding: 1rem 1.15rem;
+    margin: 1.25rem 0;
+    font-size: 0.92rem;
+  }
+  .callout.warn { border-left-color: var(--danger); }
+  .callout.info { border-left-color: var(--signal); }
+  .callout p { margin: 0 0 0.5rem; max-width: 66ch; }
+  .callout p:last-child { margin-bottom: 0; }
+  .callout .ct {
+    font-family: var(--f-mono);
+    font-size: 0.68rem;
+    letter-spacing: 0.1em;
+    text-transform: uppercase;
+    font-weight: 600;
+    color: var(--copper);
+    display: block;
+    margin-bottom: 0.4rem;
+  }
+  .callout.warn .ct { color: var(--danger); }
+  .callout.info .ct { color: var(--signal); }
+
+  /* ---------- board cards ---------- */
+  .cards {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(15rem, 1fr));
+    gap: 1px;
+    background: var(--rule);
+    border: 1px solid var(--rule);
+    margin-bottom: 1.25rem;
+  }
+  .card { background: var(--surface); padding: 1.1rem; }
+  .card .role {
+    font-family: var(--f-mono);
+    font-size: 0.65rem;
+    letter-spacing: 0.1em;
+    text-transform: uppercase;
+    color: var(--copper);
+    margin-bottom: 0.4rem;
+  }
+  .card h4 {
+    font-family: var(--f-display);
+    font-size: 1rem;
+    font-weight: 600;
+    margin: 0 0 0.5rem;
+    line-height: 1.25;
+  }
+  .card p { font-size: 0.85rem; color: var(--ink-2); margin: 0 0 0.6rem; }
+  .card .fw {
+    font-family: var(--f-mono);
+    font-size: 0.74rem;
+    color: var(--ink);
+    background: var(--surface-2);
+    padding: 0.3rem 0.45rem;
+    display: block;
+    word-break: break-all;
+  }
+
+  /* ---------- header pin strip ---------- */
+  .strip-wrap { overflow-x: auto; margin-bottom: 1rem; }
+  .strip-label {
+    font-family: var(--f-mono);
+    font-size: 0.68rem;
+    letter-spacing: 0.09em;
+    text-transform: uppercase;
+    color: var(--muted);
+    margin: 0.9rem 0 0.4rem;
+  }
+  .strip { display: flex; gap: 2px; min-width: 40rem; }
+  .pin-cell {
+    flex: 1 1 0;
+    background: var(--surface);
+    border: 1px solid var(--rule);
+    padding: 0.5rem 0.3rem;
+    text-align: center;
+    min-width: 4.4rem;
+  }
+  .pin-cell .pos {
+    font-family: var(--f-mono);
+    font-size: 0.6rem;
+    color: var(--muted);
+    display: block;
+  }
+  .pin-cell .nm {
+    font-family: var(--f-mono);
+    font-size: 0.8rem;
+    font-weight: 600;
+    display: block;
+    margin: 0.15rem 0;
+  }
+  .pin-cell .st {
+    font-family: var(--f-mono);
+    font-size: 0.55rem;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    display: block;
+    color: var(--muted);
+  }
+  .pin-cell.is-wired { border-color: var(--copper); border-width: 2px; background: var(--copper-soft); }
+  .pin-cell.is-wired .nm, .pin-cell.is-wired .st { color: var(--copper); }
+  .pin-cell.is-keep { border-color: var(--danger); background: var(--danger-soft); }
+  .pin-cell.is-keep .nm, .pin-cell.is-keep .st { color: var(--danger); }
+  .pin-cell.is-flash { border-color: var(--ok); background: var(--ok-soft); }
+  .pin-cell.is-flash .nm, .pin-cell.is-flash .st { color: var(--ok); }
+
+  .legend { display: flex; flex-wrap: wrap; gap: 0.6rem 1.1rem; margin: 0.85rem 0 0; font-size: 0.8rem; color: var(--muted); }
+  .legend span { display: inline-flex; align-items: center; gap: 0.4rem; }
+
+  /* ---------- divider schematic ---------- */
+  .schem { background: var(--surface); border: 1px solid var(--rule); padding: 1.25rem; margin-bottom: 1.25rem; overflow-x: auto; }
+  .schem svg { display: block; width: 100%; min-width: 26rem; max-width: 34rem; height: auto; margin: 0 auto; }
+
+  /* ---------- checklist ---------- */
+  .checks { list-style: none; padding: 0; max-width: 64ch; }
+  .checks li {
+    display: flex;
+    gap: 0.7rem;
+    align-items: flex-start;
+    padding: 0.6rem 0;
+    border-bottom: 1px solid var(--rule-soft);
+    font-size: 0.92rem;
+  }
+  .checks li::before {
+    content: "";
+    flex: 0 0 auto;
+    width: 0.95rem; height: 0.95rem;
+    margin-top: 0.28rem;
+    border: 1.5px solid var(--copper);
+    border-radius: 2px;
+  }
+
+  /* ---------- ordered steps ---------- */
+  .steps { list-style: none; padding: 0; counter-reset: s; max-width: 68ch; }
+  .steps li {
+    counter-increment: s;
+    display: flex;
+    gap: 0.9rem;
+    padding: 0.7rem 0;
+    border-bottom: 1px solid var(--rule-soft);
+    font-size: 0.93rem;
+  }
+  .steps li::before {
+    content: counter(s);
+    flex: 0 0 1.6rem;
+    font-family: var(--f-mono);
+    font-size: 0.78rem;
+    font-weight: 600;
+    color: var(--copper);
+    padding-top: 0.15rem;
+  }
+
+  footer {
+    border-top: 1px solid var(--rule);
+    background: var(--surface);
+    padding: 2rem 0 2.5rem;
+    font-size: 0.85rem;
+    color: var(--muted);
+  }
+  footer p { max-width: 70ch; margin-bottom: 0.5rem; }
+
+  @media (prefers-reduced-motion: reduce) {
+    * { animation: none !important; transition: none !important; }
+  }
+</style>
+
+<header class="masthead">
+  <div class="wrap">
+    <p class="eyebrow">Final assembly · supersedes the per-tier test rigs</p>
+    <h1>Combined Rig Pinout</h1>
+    <p class="standfirst">Every pin, every wire and every setting for the four boards once the separate bring-up tests are done and the drone side, the radio link and the gateway run as one chain.</p>
+    <div class="meta-strip">
+      <span><b>433.5 MHz</b> SF7 · BW 125 kHz · CR 4/5</span>
+      <span>sync <b>0x12</b> · CRC on · <b>17 dBm</b></span>
+      <span>camera link <b>38400 8N1</b></span>
+      <span>as of <b>9 Dec 2026</b></span>
+    </div>
+  </div>
+</header>
+
+<nav>
+  <div class="nav-inner">
+    <a href="#rig">Rig</a>
+    <a href="#ledger">Connections</a>
+    <a href="#cam">ESP32-CAM pins</a>
+    <a href="#uno">Uno pins</a>
+    <a href="#shield">Shield</a>
+    <a href="#gateway">Gateway</a>
+    <a href="#devkit">Listener</a>
+    <a href="#divider">Divider</a>
+    <a href="#power">Power</a>
+    <a href="#order">Order</a>
+    <a href="#verify">Verify</a>
+  </div>
+</nav>
+
+<main class="wrap">
+
+  <!-- ===================== 1 ===================== -->
+  <section id="rig">
+    <div class="sec-head"><span class="sec-num">01</span><h2>What is in the final rig</h2></div>
+    <p class="lead">Four boards carry the chain. The camera's USB base board is a flashing tool only and comes off before assembly — it physically covers IO14 and IO15, the two pins the final wiring needs.</p>
+
+    <div class="cards">
+      <div class="card">
+        <div class="role">Drone side</div>
+        <h4>ESP32-CAM</h4>
+        <p>AI-Thinker, OV5640. Captures, runs the person model, crops and compresses to 32×32 JPEG tiles.</p>
+        <span class="fw">sender_ai_thinker_modem_tflm</span>
+      </div>
+      <div class="card">
+        <div class="role">Drone side</div>
+        <h4>Arduino Uno + Dragino LoRa Shield v1.4</h4>
+        <p>Radio modem for the camera. Takes <code>TX &lt;hex&gt;</code> lines in, puts <code>TXDONE</code> and <code>RX</code> lines back.</p>
+        <span class="fw">uno_modem</span>
+      </div>
+      <div class="card">
+        <div class="role">Ground side</div>
+        <h4>Dragino LG01-P gateway</h4>
+        <p>Second radio. Prints <code>PKT</code> lines on its internal serial and answers ACKs on air.</p>
+        <span class="fw">lg01_receiver</span>
+      </div>
+      <div class="card">
+        <div class="role">Ground side</div>
+        <h4>Laptop</h4>
+        <p>Rebuilds the tiles into pictures, logs every line, optionally second-opinions with YOLO.</p>
+        <span class="fw">ground_station.py --lg01</span>
+      </div>
+      <div class="card">
+        <div class="role">Optional</div>
+        <h4>ESP32 DevKit</h4>
+        <p>Pass-through listener for the camera's own log, which is otherwise unread once the camera leaves its base.</p>
+        <span class="fw">none — EN held to GND</span>
+      </div>
+    </div>
+
+    <div class="callout info">
+      <span class="ct">Dead defines, not a conflict</span>
+      <p><code>board_config.h</code> sets <code>LORA_SCK 14</code>, <code>LORA_NSS 15</code>, <code>LORA_MISO 12</code>, <code>LORA_MOSI 13</code> for this board — the same GPIO14/15 the modem build uses for its UART. Nothing clashes: <code>lora_link.cpp</code> is wrapped in <code>#ifndef LINK_LINE</code>, so a <code>LINK_LINE</code> build never compiles the SPI backend and the camera never drives those pins as SPI. Ignore the <code>LORA_*</code> block when wiring this rig.</p>
+    </div>
+  </section>
+
+  <!-- ===================== 2 ===================== -->
+  <section id="ledger">
+    <div class="sec-head"><span class="sec-num">02</span><h2>Every connection in the combined rig</h2></div>
+    <p class="lead">Eleven physical connections total: four jumper wires, one stacked shield, two USB cables, a network cable, a barrel jack, two antennas — plus three more wires if you fit the listener.</p>
+
+    <div class="scroller">
+      <table>
+        <thead>
+          <tr><th>#</th><th>From</th><th>To</th><th>Medium</th><th>Carries</th></tr>
+        </thead>
+        <tbody>
+          <tr><td class="num">1</td><td class="pin">ESP32-CAM 5V</td><td class="pin">Uno 5V (power header)</td><td><span class="dot d-red"></span>jumper</td><td class="note-cell">Camera supply, 200–300 mA</td></tr>
+          <tr><td class="num">2</td><td class="pin">ESP32-CAM GND</td><td class="pin">Uno GND (power header)</td><td><span class="dot d-black"></span>jumper</td><td class="note-cell">Common ground — the data wires are dead without it</td></tr>
+          <tr><td class="num">3</td><td class="pin">ESP32-CAM IO14</td><td class="pin">Uno D4</td><td><span class="dot d-blue"></span>jumper, direct</td><td class="note-cell">Camera → Uno: <code>TX &lt;hex&gt;</code> at 38400</td></tr>
+          <tr><td class="num">4</td><td class="pin">Uno D5</td><td class="pin">ESP32-CAM IO15</td><td><span class="dot d-yellow"></span>jumper + 1 k/2 k divider</td><td class="note-cell">Uno → camera: <code>TXDONE</code>, <code>RX</code> (ACKs)</td></tr>
+          <tr><td class="num">5</td><td class="pin">LoRa Shield</td><td class="pin">Uno headers + ICSP</td><td>board stack</td><td class="note-cell">SPI, NSS, RESET, DIO0 — no loose wires</td></tr>
+          <tr><td class="num">6</td><td class="pin">Shield SMA</td><td class="pin">433 MHz antenna</td><td>screw fit</td><td class="note-cell">Fit before power, always</td></tr>
+          <tr><td class="num">7</td><td class="pin">Uno USB-B</td><td class="pin">Laptop (COM15)</td><td>USB, CH340</td><td class="note-cell">115200 log + power for Uno, shield and camera</td></tr>
+          <tr><td class="num">8</td><td class="pin">LG01-P SMA</td><td class="pin">433 MHz antenna</td><td>screw fit</td><td class="note-cell">It transmits ACKs — never power it bare</td></tr>
+          <tr><td class="num">9</td><td class="pin">LG01-P LAN</td><td class="pin">Laptop USB-C Ethernet</td><td>network cable</td><td class="note-cell">SSH to 10.130.1.1. <strong>Not the WAN port</strong></td></tr>
+          <tr><td class="num">10</td><td class="pin">LG01-P DC jack</td><td class="pin">12 V 1 A adapter</td><td>barrel, centre +</td><td class="note-cell">Gateway supply</td></tr>
+          <tr><td class="num">11</td><td class="pin">Shield antenna</td><td class="pin">LG01-P antenna</td><td>through the air</td><td class="note-cell">The actual LoRa link — no cable</td></tr>
+          <tr><td class="num">12</td><td class="pin">DevKit EN</td><td class="pin">DevKit GND</td><td><em>optional</em> jumper</td><td class="note-cell">Holds the DevKit's own ESP32 off</td></tr>
+          <tr><td class="num">13</td><td class="pin">ESP32-CAM U0T</td><td class="pin">DevKit TX0 (GPIO1)</td><td><em>optional</em> jumper</td><td class="note-cell">Camera log → laptop at 115200</td></tr>
+          <tr><td class="num">14</td><td class="pin">ESP32-CAM GND</td><td class="pin">DevKit GND</td><td><em>optional</em> jumper</td><td class="note-cell">Common ground for the listener</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <div class="callout warn">
+      <span class="ct">Never</span>
+      <p>Do not power the camera from <code>3V3</code>, from <code>VCC</code> (that pin is an output), or from the Uno's <code>3.3V</code> pin — the Uno's regulator supplies roughly 50–150 mA and the camera needs 200–300 mA. Do not connect the DevKit's <code>5V</code> or <code>3V3</code> to the camera either; the listener shares ground only.</p>
+    </div>
+  </section>
+
+  <!-- ===================== 3 ===================== -->
+  <section id="cam">
+    <div class="sec-head"><span class="sec-num">03</span><h2>ESP32-CAM — all 16 header pins</h2></div>
+    <p class="lead">The board brings out 16 pins in two rows of eight. Only four are used in the final rig. The rest are either boot straps, taken by PSRAM, or consumed internally by the camera sensor — knowing which is which is what stops a stray jumper from bricking a boot.</p>
+
+    <div class="strip-wrap">
+      <p class="strip-label">Row A — the row that starts at the 5V end</p>
+      <div class="strip">
+        <div class="pin-cell is-wired"><span class="pos">A1</span><span class="nm">5V</span><span class="st">wire 1</span></div>
+        <div class="pin-cell is-wired"><span class="pos">A2</span><span class="nm">GND</span><span class="st">wire 2</span></div>
+        <div class="pin-cell is-keep"><span class="pos">A3</span><span class="nm">IO12</span><span class="st">strap</span></div>
+        <div class="pin-cell"><span class="pos">A4</span><span class="nm">IO13</span><span class="st">free</span></div>
+        <div class="pin-cell is-wired"><span class="pos">A5</span><span class="nm">IO15</span><span class="st">wire 4 · RX</span></div>
+        <div class="pin-cell is-wired"><span class="pos">A6</span><span class="nm">IO14</span><span class="st">wire 3 · TX</span></div>
+        <div class="pin-cell"><span class="pos">A7</span><span class="nm">IO2</span><span class="st">free</span></div>
+        <div class="pin-cell"><span class="pos">A8</span><span class="nm">IO4</span><span class="st">flash LED</span></div>
+      </div>
+
+      <p class="strip-label">Row B — the opposite long edge</p>
+      <div class="strip">
+        <div class="pin-cell is-keep"><span class="pos">B1</span><span class="nm">3V3</span><span class="st">do not use</span></div>
+        <div class="pin-cell is-keep"><span class="pos">B2</span><span class="nm">IO16</span><span class="st">PSRAM</span></div>
+        <div class="pin-cell is-flash"><span class="pos">B3</span><span class="nm">IO0</span><span class="st">flash only</span></div>
+        <div class="pin-cell"><span class="pos">B4</span><span class="nm">GND</span><span class="st">spare gnd</span></div>
+        <div class="pin-cell is-keep"><span class="pos">B5</span><span class="nm">VCC</span><span class="st">output</span></div>
+        <div class="pin-cell is-flash"><span class="pos">B6</span><span class="nm">U0R</span><span class="st">flash in</span></div>
+        <div class="pin-cell"><span class="pos">B7</span><span class="nm">U0T</span><span class="st">log out</span></div>
+        <div class="pin-cell"><span class="pos">B8</span><span class="nm">GND</span><span class="st">spare gnd</span></div>
+      </div>
+    </div>
+
+    <div class="legend">
+      <span><span class="chip c-wired">Wired</span> part of the final harness</span>
+      <span><span class="chip c-keep">Keep free</span> leaving it connected breaks boot or the camera</span>
+      <span><span class="chip c-flash">Flash only</span> used while programming, not in the rig</span>
+      <span><span class="chip c-free">Free</span> genuinely spare</span>
+    </div>
+
+    <h3>Pin by pin</h3>
+    <div class="scroller">
+      <table>
+        <thead>
+          <tr><th>Pin</th><th>GPIO</th><th>Status</th><th>What it does in this rig</th></tr>
+        </thead>
+        <tbody>
+          <tr><td class="pin">5V</td><td class="num">—</td><td><span class="chip c-wired">Wired</span></td><td class="note-cell">Power in from the Uno's 5V header. The only correct supply pin on this board.</td></tr>
+          <tr><td class="pin">GND</td><td class="num">—</td><td><span class="chip c-wired">Wired</span></td><td class="note-cell">Common ground with the Uno. Both GND pins in row B are equivalent spares if you need a second.</td></tr>
+          <tr><td class="pin">IO14</td><td class="num">14</td><td><span class="chip c-wired">Wired</span></td><td class="note-cell"><strong>UART1 TX, an output.</strong> <code>LINE_TX_PIN 14</code> in <code>lora_link_line.cpp</code>. Carries <code>TX &lt;hex&gt;</code> packet lines to the Uno's D4. Direct wire — 3.3 V into a 5 V input reads fine.</td></tr>
+          <tr><td class="pin">IO15</td><td class="num">15</td><td><span class="chip c-wired">Wired</span></td><td class="note-cell"><strong>UART1 RX, an input.</strong> <code>LINE_RX_PIN 15</code>. Receives <code>TXDONE</code> and <code>RX</code> (ACK) lines from the Uno's D5 — through the divider, because the Uno drives 5 V. Sits directly above IO14 on the header.</td></tr>
+          <tr><td class="pin">IO12</td><td class="num">12</td><td><span class="chip c-keep">Keep free</span></td><td class="note-cell">Boot strap pin; must stay low at boot. A pull-up here selects the wrong flash voltage and the board will not start.</td></tr>
+          <tr><td class="pin">IO16</td><td class="num">16</td><td><span class="chip c-keep">Keep free</span></td><td class="note-cell">PSRAM chip select. The person model and the frame buffer both live in PSRAM, so touching this pin loses the camera.</td></tr>
+          <tr><td class="pin">3V3</td><td class="num">—</td><td><span class="chip c-keep">Keep free</span></td><td class="note-cell">Weak 3.3 V rail. Not a valid input supply and not strong enough as an output for anything here.</td></tr>
+          <tr><td class="pin">VCC</td><td class="num">—</td><td><span class="chip c-keep">Keep free</span></td><td class="note-cell">An <em>output</em>, not a power input. Feeding 5 V in here is a common way to kill the board.</td></tr>
+          <tr><td class="pin">IO0</td><td class="num">0</td><td><span class="chip c-flash">Flash only</span></td><td class="note-cell">Doubly committed: it is the camera's <code>XCLK</code> at run time (<code>CAM_XCLK 0</code>) <em>and</em> the boot-mode strap. Ground it only to enter flashing mode, then release it. Left grounded, the board boots to the bootloader and never runs.</td></tr>
+          <tr><td class="pin">U0R</td><td class="num">3</td><td><span class="chip c-flash">Flash only</span></td><td class="note-cell">UART0 receive. Used by the USB base while programming; unconnected in the final rig.</td></tr>
+          <tr><td class="pin">U0T</td><td class="num">1</td><td><span class="chip c-free">Free</span></td><td class="note-cell">UART0 transmit — the camera's human-readable log at 115200. Unread in the final rig unless you fit the DevKit listener, which taps exactly this pin.</td></tr>
+          <tr><td class="pin">IO13</td><td class="num">13</td><td><span class="chip c-free">Free</span></td><td class="note-cell">Spare. An SD-card pin, and <code>LORA_MOSI</code> in SPI builds — both irrelevant here.</td></tr>
+          <tr><td class="pin">IO2</td><td class="num">2</td><td><span class="chip c-free">Free</span></td><td class="note-cell">Spare, but also a boot strap: leave it floating rather than pulling it high.</td></tr>
+          <tr><td class="pin">IO4</td><td class="num">4</td><td><span class="chip c-free">Free</span></td><td class="note-cell">The bright white flash LED. Leave it alone — driving it wastes current you do not have spare.</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <h3>The 15 GPIOs you never see</h3>
+    <p>The camera ribbon consumes these internally, which is why so few pins reach the header. Taken from <code>BOARD_AI_THINKER</code> in <code>board_config.h</code>:</p>
+    <div class="scroller">
+      <table>
+        <thead><tr><th>Function</th><th>GPIO</th><th>Function</th><th>GPIO</th></tr></thead>
+        <tbody>
+          <tr><td class="pin">XCLK</td><td class="num">0</td><td class="pin">Y2 (D0)</td><td class="num">5</td></tr>
+          <tr><td class="pin">Y3 (D1)</td><td class="num">18</td><td class="pin">Y4 (D2)</td><td class="num">19</td></tr>
+          <tr><td class="pin">Y5 (D3)</td><td class="num">21</td><td class="pin">PCLK</td><td class="num">22</td></tr>
+          <tr><td class="pin">HREF</td><td class="num">23</td><td class="pin">VSYNC</td><td class="num">25</td></tr>
+          <tr><td class="pin">SIOD (SDA)</td><td class="num">26</td><td class="pin">SIOC (SCL)</td><td class="num">27</td></tr>
+          <tr><td class="pin">PWDN</td><td class="num">32</td><td class="pin">Y8 (D6)</td><td class="num">34</td></tr>
+          <tr><td class="pin">Y9 (D7)</td><td class="num">35</td><td class="pin">Y6 (D4)</td><td class="num">36</td></tr>
+          <tr><td class="pin">Y7 (D5)</td><td class="num">39</td><td class="pin">RESET</td><td class="num">not used (−1)</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <!-- ===================== 4 ===================== -->
+  <section id="uno">
+    <div class="sec-head"><span class="sec-num">04</span><h2>Arduino Uno — all pins</h2></div>
+    <p class="lead">The shield claims three digital pins and the ICSP header; the camera link claims two more. Everything else stays free, which is why this board can carry both jobs at once.</p>
+
+    <div class="scroller">
+      <table>
+        <thead><tr><th>Pin</th><th>Status</th><th>Claimed by</th><th>Detail</th></tr></thead>
+        <tbody>
+          <tr><td class="pin">D0 / RX0</td><td><span class="chip c-int">USB</span></td><td>CH340</td><td class="note-cell">Hardware serial to the laptop. <code>Serial.begin(115200)</code> — this is where the modem diagnostics appear.</td></tr>
+          <tr><td class="pin">D1 / TX0</td><td><span class="chip c-int">USB</span></td><td>CH340</td><td class="note-cell">Same port, outbound. Do not wire anything to D0/D1 in this rig.</td></tr>
+          <tr><td class="pin">D2</td><td><span class="chip c-wired">Shield</span></td><td>LoRa Shield</td><td class="note-cell"><strong>DIO0</strong>, packet-done interrupt. Third argument of <code>LoRa.setPins(10, 9, 2)</code>.</td></tr>
+          <tr><td class="pin">D3</td><td><span class="chip c-free">Free</span></td><td>—</td><td class="note-cell">Spare.</td></tr>
+          <tr><td class="pin">D4</td><td><span class="chip c-wired">Camera</span></td><td>SoftwareSerial RX</td><td class="note-cell">First argument of <code>SoftwareSerial host(4, 5)</code>. Receives the camera's IO14 at 38400. Direct wire.</td></tr>
+          <tr><td class="pin">D5</td><td><span class="chip c-wired">Camera</span></td><td>SoftwareSerial TX</td><td class="note-cell">Second argument of <code>host(4, 5)</code>. Drives the camera's IO15 — <strong>through the divider</strong>, since this pin swings to 5 V.</td></tr>
+          <tr><td class="pin">D6, D7</td><td><span class="chip c-free">Free</span></td><td>—</td><td class="note-cell">Spare. The shield exposes DIO1/DIO2 on jumpers near here, but this firmware only ever uses DIO0.</td></tr>
+          <tr><td class="pin">D8</td><td><span class="chip c-free">Free</span></td><td>—</td><td class="note-cell">Spare.</td></tr>
+          <tr><td class="pin">D9</td><td><span class="chip c-wired">Shield</span></td><td>LoRa Shield</td><td class="note-cell"><strong>RESET</strong> to the SX1278. Second argument of <code>LoRa.setPins</code>.</td></tr>
+          <tr><td class="pin">D10</td><td><span class="chip c-wired">Shield</span></td><td>LoRa Shield</td><td class="note-cell"><strong>NSS</strong>, chip select. First argument of <code>LoRa.setPins</code>.</td></tr>
+          <tr><td class="pin">D11, D12, D13</td><td><span class="chip c-free">Free</span></td><td>—</td><td class="note-cell">The usual SPI pins, but this shield takes SPI off the ICSP header instead, so all three stay available.</td></tr>
+          <tr><td class="pin">ICSP header</td><td><span class="chip c-wired">Shield</span></td><td>LoRa Shield</td><td class="note-cell">SCK, MISO, MOSI. The shield's 6-pin socket must land squarely on these pins — a shield that looks seated but misses the ICSP block is the classic silent failure.</td></tr>
+          <tr><td class="pin">A0 – A5</td><td><span class="chip c-free">Free</span></td><td>—</td><td class="note-cell">All spare. A0 is only used by the <code>uno_volt_probe</code> diagnostic, which is not part of this rig.</td></tr>
+          <tr><td class="pin">5V</td><td><span class="chip c-wired">Camera</span></td><td>wire 1</td><td class="note-cell">Feeds the camera. See the power budget before relying on USB alone.</td></tr>
+          <tr><td class="pin">GND</td><td><span class="chip c-wired">Camera</span></td><td>wire 2 + divider leg</td><td class="note-cell">Two loads: the camera's ground and the 2 kΩ leg of the divider.</td></tr>
+          <tr><td class="pin">3.3V</td><td><span class="chip c-keep">Do not load</span></td><td>Shield</td><td class="note-cell">Supplies the radio. Measure it with the shield on: ≈ 3.3 V is healthy, <strong>0.16 V means a shorted shield</strong> — the exact symptom of the first unit. Draw nothing else from it.</td></tr>
+          <tr><td class="pin">VIN / barrel jack</td><td><span class="chip c-free">Unused</span></td><td>—</td><td class="note-cell">Deliberately unused — see the power note for why the barrel jack is the wrong fix.</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <!-- ===================== 5 ===================== -->
+  <section id="shield">
+    <div class="sec-head"><span class="sec-num">05</span><h2>Dragino LoRa Shield v1.4</h2></div>
+    <p class="lead">No loose wires — the shield stacks. What matters is verifying the four things it is silently responsible for.</p>
+    <div class="scroller">
+      <table>
+        <thead><tr><th>Shield signal</th><th>Uno pin</th><th>Set in firmware by</th><th>Check</th></tr></thead>
+        <tbody>
+          <tr><td class="pin">NSS</td><td class="pin">D10</td><td class="pin">LoRa.setPins(10, …)</td><td class="note-cell">Chip select</td></tr>
+          <tr><td class="pin">RESET</td><td class="pin">D9</td><td class="pin">LoRa.setPins(…, 9, …)</td><td class="note-cell">Radio reset</td></tr>
+          <tr><td class="pin">DIO0</td><td class="pin">D2</td><td class="pin">LoRa.setPins(…, 2)</td><td class="note-cell">Packet-done line</td></tr>
+          <tr><td class="pin">SCK / MISO / MOSI</td><td class="pin">ICSP</td><td class="pin">SPI library</td><td class="note-cell">Socket seated on the ICSP pins</td></tr>
+          <tr><td class="pin">3.3 V supply</td><td class="pin">Uno 3.3V reg</td><td class="pin">—</td><td class="note-cell">Must read ≈ 3.3 V with the shield fitted</td></tr>
+          <tr><td class="pin">Antenna</td><td class="pin">SMA</td><td class="pin">—</td><td class="note-cell">Fitted before power, every time</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="callout warn">
+      <span class="ct">Heat is the stop signal</span>
+      <p>If the Uno gets hot with a shield fitted, unplug immediately. The first shield shorted the 3.3 V rail to 0.16 V and cooked the Uno's regulator. Ten seconds after power-up the Uno should still be cool to the touch and the camera no more than warm.</p>
+    </div>
+  </section>
+
+  <!-- ===================== 6 ===================== -->
+  <section id="gateway">
+    <div class="sec-head"><span class="sec-num">06</span><h2>Dragino LG01-P gateway</h2></div>
+    <p class="lead">Internally the same arrangement as the drone side: an ATmega328P wired to an RFM98 at the same three pins, which is exactly why one sketch builds for both. The difference is where its serial output goes.</p>
+    <div class="scroller">
+      <table>
+        <thead><tr><th>Item</th><th>Value</th><th>Note</th></tr></thead>
+        <tbody>
+          <tr><td class="pin">Radio MCU</td><td class="pin">ATmega328P</td><td class="note-cell">NSS D10, RESET D9, DIO0 D2 — identical wiring to the shield</td></tr>
+          <tr><td class="pin">Radio module</td><td class="pin">RFM98 (SX1278) 433</td><td class="note-cell">Check the label: LG01-<strong>N</strong> and LG02 hang the radio off the Linux SPI bus and this firmware does not apply</td></tr>
+          <tr><td class="pin">MCU → Linux</td><td class="pin">/dev/ttyATH0 @ 38400</td><td class="note-cell"><strong>38400, not 115200</strong> — a 16 MHz AVR is ~2 % off at 115200 and drops bytes</td></tr>
+          <tr><td class="pin">Serial console</td><td class="pin">disabled</td><td class="note-cell">OpenWrt's login shell would eat the sketch's output. Backup kept at <code>/etc/inittab.orig</code></td></tr>
+          <tr><td class="pin">LAN port</td><td class="pin">→ laptop USB-C Ethernet</td><td class="note-cell">Shows as "Ethernet 2". Not the WAN port</td></tr>
+          <tr><td class="pin">Address</td><td class="pin">10.130.1.1</td><td class="note-cell">Web UI and SSH; the laptop takes a 10.130.1.x address</td></tr>
+          <tr><td class="pin">Login</td><td class="pin">root / dragino</td><td class="note-cell">Factory default — change it before the gateway ever sits on a shared network</td></tr>
+          <tr><td class="pin">Power</td><td class="pin">12 V 1 A, centre +</td><td class="note-cell">Antenna on first</td></tr>
+          <tr><td class="pin">Flashing</td><td class="pin">web UI or SSH</td><td class="note-cell"><code>firmware/hex/lg01_receiver.hex</code> ships in the repo — Sensor → Flash MCU, or <code>lg01_link.flash()</code></td></tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="callout info">
+      <span class="ct">Keep your internet</span>
+      <p>The gateway has no uplink, so Windows may route everything down the dead adapter. In an admin shell: <code>Set-NetIPInterface -InterfaceAlias "Ethernet 2" -InterfaceMetric 500</code>.</p>
+    </div>
+  </section>
+
+  <!-- ===================== 7 ===================== -->
+  <section id="devkit">
+    <div class="sec-head"><span class="sec-num">07</span><h2>Optional: DevKit log listener</h2></div>
+    <p class="lead">Once the camera leaves its USB base, nothing reads its log. Holding a DevKit's own ESP32 in reset turns its CP2102 into a bare USB-serial adapter that will happily forward the camera's output.</p>
+    <div class="scroller">
+      <table>
+        <thead><tr><th>#</th><th>From</th><th>To</th><th>Why</th></tr></thead>
+        <tbody>
+          <tr><td class="num">1</td><td class="pin">DevKit EN</td><td class="pin">DevKit GND</td><td class="note-cell">Holds the DevKit's ESP32 in reset so it never drives the line itself</td></tr>
+          <tr><td class="num">2</td><td class="pin">ESP32-CAM U0T</td><td class="pin">DevKit TX0 (GPIO1)</td><td class="note-cell">Not a typo — TX0 is the pin wired to the CP2102's <em>receive</em> side</td></tr>
+          <tr><td class="num">3</td><td class="pin">ESP32-CAM GND</td><td class="pin">DevKit GND</td><td class="note-cell">Common ground</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p>COM17, 115200 baud, Silicon Labs CP210x driver. Leave the DevKit's 5V and 3V3 pins completely unconnected.</p>
+  </section>
+
+  <!-- ===================== 8 ===================== -->
+  <section id="divider">
+    <div class="sec-head"><span class="sec-num">08</span><h2>The one level shift you need</h2></div>
+    <p class="lead">Only wire 4 needs it. The camera's IO14 output at 3.3 V clears the Uno's input threshold without help, but the Uno's D5 swings to 5 V, well above the ESP32's 3.3 V absolute maximum.</p>
+
+    <div class="schem">
+      <svg viewBox="0 0 520 190" role="img" aria-label="Resistor divider: Uno D5 through 1 kilohm to a junction feeding ESP32-CAM IO15, with 2 kilohm from the junction to ground">
+        <g fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="square">
+          <line x1="70" y1="55" x2="170" y2="55"/>
+          <rect x="170" y="43" width="58" height="24" rx="2"/>
+          <line x1="228" y1="55" x2="330" y2="55"/>
+          <line x1="330" y1="55" x2="440" y2="55"/>
+          <line x1="330" y1="55" x2="330" y2="95"/>
+          <rect x="318" y="95" width="24" height="52" rx="2"/>
+          <line x1="330" y1="147" x2="330" y2="163"/>
+          <line x1="310" y1="163" x2="350" y2="163"/>
+          <line x1="317" y1="171" x2="343" y2="171"/>
+          <line x1="324" y1="179" x2="336" y2="179"/>
+        </g>
+        <circle cx="330" cy="55" r="3.6" fill="currentColor"/>
+        <g font-family="IBM Plex Mono, monospace" font-size="12" fill="currentColor">
+          <text x="70" y="42" text-anchor="start">Uno D5</text>
+          <text x="70" y="78" text-anchor="start" opacity="0.6">5.0 V</text>
+          <text x="199" y="36" text-anchor="middle">1 kΩ</text>
+          <text x="440" y="42" text-anchor="end">IO15</text>
+          <text x="440" y="78" text-anchor="end" opacity="0.6">3.33 V</text>
+          <text x="356" y="124" text-anchor="start">2 kΩ</text>
+        </g>
+      </svg>
+    </div>
+
+    <p><strong>Divider output:</strong> 5.0 V × 2 kΩ / (1 kΩ + 2 kΩ) = <strong>3.33 V</strong> — just at the rail, which is what you want for a clean logic high.</p>
+    <p><strong>Why these values and not larger ones:</strong> the junction's source impedance is 1 kΩ ∥ 2 kΩ ≈ 667 Ω. Against the pin and wiring capacitance of roughly 60 pF that is a ~40 ns edge, against a 26 µs bit time at 38400 baud. Three orders of margin. Scaling the resistors up by 10× to save current would start eating into the edges on longer jumpers.</p>
+
+    <div class="callout">
+      <span class="ct">Short tests only</span>
+      <p>A bare D5 → IO15 wire does work on the bench and you may have run the separate tests that way. It over-drives the input the whole time. For the combined rig, which you will leave running, fit the divider.</p>
+    </div>
+  </section>
+
+  <!-- ===================== 9 ===================== -->
+  <section id="power">
+    <div class="sec-head"><span class="sec-num">09</span><h2>Power budget — the risk the separate tests hid</h2></div>
+    <p class="lead">Each tier passed on its own because nothing ever drew camera current and transmit current at the same moment. Combined, they do, and USB is the thing that gives.</p>
+
+    <div class="scroller">
+      <table>
+        <thead><tr><th>Load</th><th>From 5 V</th><th>When</th></tr></thead>
+        <tbody>
+          <tr><td>ESP32-CAM, camera active</td><td class="pin">200–300 mA</td><td class="note-cell">Continuous while capturing</td></tr>
+          <tr><td>LoRa Shield at 17 dBm</td><td class="pin">~120 mA</td><td class="note-cell">Bursts, during each transmit</td></tr>
+          <tr><td>Arduino Uno itself</td><td class="pin">~45 mA</td><td class="note-cell">Continuous</td></tr>
+          <tr><td><strong>Peak total</strong></td><td class="pin"><strong>~465 mA</strong></td><td class="note-cell">Transmit landing on top of a capture</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <p>A USB port supplies 500 mA, and the Uno has a 500 mA polyfuse on its USB 5 V line. At ~465 mA peak you are inside the limit on paper and outside it on a clone board with a sagging cable.</p>
+
+    <h3>What the failure looks like</h3>
+    <ul>
+      <li>The camera resets part-way through an ROI, so pictures arrive with missing tiles that never resolve.</li>
+      <li><code>MODEM chars from camera</code> climbs, then restarts from a low number.</li>
+      <li>The camera's log (via the listener) shows a fresh boot banner mid-run.</li>
+    </ul>
+
+    <div class="callout">
+      <span class="ct">The fix</span>
+      <p>Give the camera its own 5 V supply — a phone charger or power bank on a USB breakout — and tie its <strong>GND to the Uno's GND</strong>. Leave wire 1 disconnected. Share ground only; never bridge the two 5 V rails.</p>
+    </div>
+
+    <div class="callout warn">
+      <span class="ct">Not the barrel jack</span>
+      <p>Feeding the Uno 9 V on the barrel jack moves the load to its onboard linear regulator, which would then burn (9 − 5) × 0.465 ≈ <strong>1.9 W</strong> in a SOT-223 package. It will overheat and shut down. Separate 5 V to the camera is the right answer.</p>
+    </div>
+  </section>
+
+  <!-- ===================== 10 ===================== -->
+  <section id="order">
+    <div class="sec-head"><span class="sec-num">10</span><h2>Assembly order</h2></div>
+    <p class="lead">Order matters for one reason above all: the camera must be flashed on its USB base, and the base covers the two pins the harness needs.</p>
+
+    <ol class="steps">
+      <li>Flash all three boards while they are still separate — camera on its USB base (COM14), Uno over USB (COM15), gateway through its web UI or <code>lg01_link.flash()</code>.</li>
+      <li>Disconnect all power. Unplug the camera from its USB base.</li>
+      <li>Screw both antennas on — shield and gateway.</li>
+      <li>Build the divider and fit wires 1–4 between camera and Uno. Confirm IO15 is the pin directly above IO14.</li>
+      <li>Fit the listener wires 12–14 if you are using the DevKit.</li>
+      <li>Gateway: antenna, then LAN cable to the laptop, then the 12 V adapter.</li>
+      <li>Uno USB last — this is what energises the camera.</li>
+      <li>After ten seconds, touch both boards. Uno cool, camera at most warm. Hot means unplug now.</li>
+    </ol>
+
+    <h3>Before power — final checks</h3>
+    <ul class="checks">
+      <li>Antennas fitted on both the shield and the gateway</li>
+      <li>Camera on <code>5V</code> — not <code>VCC</code>, not <code>3V3</code></li>
+      <li>Ground shared between camera, Uno and the DevKit if fitted</li>
+      <li>IO14 → D4 direct; D5 → IO15 through the 1 k / 2 k divider</li>
+      <li>IO0 unconnected; IO12 and IO16 unconnected</li>
+      <li>Shield fully seated, ICSP socket on the ICSP pins</li>
+      <li>Uno 3.3 V pin measures ≈ 3.3 V with the shield fitted</li>
+      <li>Gateway on the LAN port, not WAN</li>
+    </ul>
+  </section>
+
+  <!-- ===================== 11 ===================== -->
+  <section id="verify">
+    <div class="sec-head"><span class="sec-num">11</span><h2>Bring-up: what each board should say</h2></div>
+    <p class="lead">Run the chain and read the three ports in this order. Each one isolates a different half of the rig.</p>
+
+    <div class="scroller">
+      <table>
+        <thead><tr><th>Where</th><th>Expect</th><th>If it is wrong</th></tr></thead>
+        <tbody>
+          <tr>
+            <td class="pin">Uno USB<br>COM15 @ 115200</td>
+            <td class="note-cell"><code>MODEM chars from camera N, packets sent N, replies heard N</code> every 3 s, all three climbing</td>
+            <td class="note-cell"><strong>chars stays 0</strong> → camera is not talking: check IO14→D4 and common ground.<br><strong>chars climbs, sent stays 0</strong> → lines arrive malformed: check the baud and the divider.<br><strong>chars resets</strong> → brownout, see the power budget.</td>
+          </tr>
+          <tr>
+            <td class="pin">Camera log<br>COM17 @ 115200 (listener)</td>
+            <td class="note-cell"><code>camera: ok</code>, then <code>TX DETECT</code>, <code>TX HDR</code>, <code>TX ROI_INFO</code>, <code>TX TILE</code>…, <code>ACK seq=…</code>, <code>ROI n complete</code></td>
+            <td class="note-cell">No banner → the camera is not booting: IO0 still grounded, or no 5 V. Banner then silence → check it is the <code>modem_tflm</code> build, not a <code>wired</code> one.</td>
+          </tr>
+          <tr>
+            <td class="pin">Laptop<br><code>ground_station.py --lg01</code></td>
+            <td class="note-cell"><code>DETECT … at E… N… m</code>, <code>HDR cached</code>, <code>ROI … complete</code>; files appearing in <code>ground/out/</code></td>
+            <td class="note-cell">Import error → <code>paramiko==3.4.1</code> is missing. Connects but no lines → the gateway's MCU is not running <code>lg01_receiver</code>, or something still holds <code>/dev/ttyATH0</code>.</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+
+    <p>Output lands in <code>ground/out/</code>: rebuilt pictures as <code>roi_t*_r*.png</code> with 4× enlarged copies, detections in <code>detections.csv</code>, and every raw line in <code>session.log</code> — which <code>--replay</code> will read back later without any hardware attached.</p>
+  </section>
+
+</main>
+
+<footer>
+  <div class="wrap">
+    <p>Pin assignments taken from <code>firmware/include/board_config.h</code>, <code>firmware/lib/lora_link/lora_link_line.cpp</code> and <code>firmware/src/avr/main.cpp</code>. Radio settings are hard-coded identically at both ends, so the two nodes match by construction.</p>
+    <p>Transmit power is fixed at 17 dBm / 50 mW, under Pakistan's 100 mW limit at 433 MHz. Do not raise it for range tests.</p>
+  </div>
+</footer>
+</body>
+</html>

@@ -25,6 +25,7 @@ As of 2026-12-03. Start here.
 | [06-build-plan.md](06-build-plan.md) | Phases, folder layout, hardware trade-offs, decisions log |
 | [07-simulation-results.md](07-simulation-results.md) | First simulation: our policy vs 3 baselines at 1–15 km |
 | [08-compression-and-sending.md](08-compression-and-sending.md) | What is sent per person (description, best view, one picture) and the 11 Dec scheme benchmark |
+| [08-lg01-gateway.md](08-lg01-gateway.md) | Dragino LG01-P 433 as the ground receiver: flash budget, flashing the ATmega328P, serial → TCP, ground station |
 | [demo-day.md](demo-day.md) | Demo setup, script, troubleshooting, rehearsal checklist |
 
 ## Code
