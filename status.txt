@@ -1,6 +1,6 @@
-updated: 2026-12-16 15:00:32   host: ubuntu
-state: stopped: setup failed: send a photo of the text above
+updated: 2026-12-16 15:00:42   host: ubuntu
+state: stopped: GitHub sign-in failed. Run: git push --dry-run  and sign in (token as password)
 rounds done: 0 / 100
 downloaded: heridal | afo  | prepared images 0
-gpu (use, memory, temp): 0 %, 230 MiB, 34
+gpu (use, memory, temp): 0 %, 222 MiB, 34
 free disk: 209G
