@@ -3,9 +3,10 @@
   heridal/  Zenodo "HERIDAL in keras-retinanet PASCAL VOC format" (unzipped): *.xml + *.jpg, 4000x3000
   sard/     Roboflow export in YOLOv8 format (unzipped): train|valid|test/{images,labels}
   afo/      Hugging Face Voxel51/AFO-Aerial_Floating_Objects: samples.json + data/*.jpg
+  coco/     COCO 2017 subset of people close to the camera, from get_coco.py (YOLO export layout)
 
 Large aerial images (HERIDAL, AFO) are cut into 1024 px tiles with 256 px overlap so small people stay large
-enough at 640 px training size; SARD (640 px) is copied as is. Output: data/sar/{images,labels}/{train,val},
+enough at 640 px training size; SARD and COCO (~640 px) are copied as is. Output: data/sar/{images,labels}/{train,val},
 data/sar/sar.yaml and data/sar/summary.json.
 
 Usage: python build_dataset.py [--raw data/raw] [--out data/sar] [--only heridal sard afo]
@@ -123,7 +124,8 @@ def build_heridal(root: Path, w: Writer) -> None:
         w.tiled("heridal", xml.stem, img, boxes, heridal_split(xml.relative_to(root)))  # relative: a "test" in the folder above must not count
 
 
-def build_sard(root: Path, w: Writer) -> None:
+def build_yolo_export(source: str, root: Path, w: Writer) -> None:
+    """Copies a set in YOLO export layout (train|valid|test/{images,labels}) as is: SARD (Roboflow), COCO."""
     found = False
     for split_dir in sorted(p for p in root.rglob("*") if p.is_dir() and p.name in ("train", "valid", "test")):
         img_dir, lbl_dir = split_dir / "images", split_dir / "labels"
@@ -133,9 +135,19 @@ def build_sard(root: Path, w: Writer) -> None:
         split = "train" if split_dir.name == "train" else "val"  # Roboflow augments train only: no leakage
         for img in sorted(p for p in img_dir.iterdir() if p.suffix.lower() in IMG_EXT):
             lbl = lbl_dir / f"{img.stem}.txt"
-            w.copied("sard", img, lbl.read_text() if lbl.exists() else "", split)
+            w.copied(source, img, lbl.read_text() if lbl.exists() else "", split)
     if not found:
-        raise SystemExit(f"SARD: no train/valid/test folders with images/ under {root} (export in YOLOv8 format)")
+        raise SystemExit(f"{source}: no train/valid/test folders with images/ under {root}")
+
+
+def build_sard(root: Path, w: Writer) -> None:
+    build_yolo_export("sard", root, w)
+
+
+def build_coco(root: Path, w: Writer) -> None:
+    if not (root / "done.txt").exists():
+        raise SystemExit(f"COCO: download not finished under {root}: run python get_coco.py")
+    build_yolo_export("coco", root, w)
 
 
 def build_afo(root: Path, w: Writer) -> None:
@@ -151,7 +163,7 @@ def build_afo(root: Path, w: Writer) -> None:
                 "val" if s["filepath"] in val else "train")
 
 
-SOURCES = {"heridal": build_heridal, "sard": build_sard, "afo": build_afo}
+SOURCES = {"heridal": build_heridal, "sard": build_sard, "afo": build_afo, "coco": build_coco}
 
 
 def main():

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Whole training run on a Mac with Apple silicon (M1/M2/M3...): setup, data, training on the Apple GPU, upload.
-#   bash lab/run_mac.sh                 full run (EPOCHS=30 by default: about 6-9 h on an M3 Pro)
+#   bash lab/run_mac.sh                 full run (EPOCHS=30 by default: about 8-11 h on an M3 Pro)
 #   EPOCHS=1 NAME=smoke bash lab/run_mac.sh   one round after the data is ready, to check it works (no upload)
 #   SARD_URL="<roboflow link>" bash lab/run_mac.sh   also use SARD
 # Needs: macOS on Apple silicon, Python 3.12 (python.org or `brew install python@3.12`), git, ~50 GB free.
@@ -67,7 +67,11 @@ fi
 if [ -n "${SARD_URL:-}" ] && [ ! -d "$RAW/sard" ]; then
   curl -f -L --retry 5 -o "$RAW/sard.zip" "$SARD_URL" && mkdir -p "$RAW/sard" && unzip -q "$RAW/sard.zip" -d "$RAW/sard" && rm "$RAW/sard.zip"
 fi
-if [ ! -f detector/data/sar/summary.json ]; then
+if [ ! -f "$RAW/coco/done.txt" ]; then
+  echo "   COCO people close to the camera (8,000 + 1,000 empty, ~1.5 GB, COCO labels CC BY 4.0)"
+  "$VPY" detector/get_coco.py --out "$RAW/coco"
+fi
+if [ ! -f detector/data/sar/summary.json ] || ! grep -q '"coco"' detector/data/sar/summary.json; then
   echo "   preparing the training set (15-30 min)"
   (cd detector && "$VPY" build_dataset.py)
 fi
