@@ -36,7 +36,7 @@ Everything here is done by the team, on the laptop, with no extra help. One file
 |---|---|---|---|
 | 0:00 | Point at the hardware | "Camera with a person-detection model, a LoRa radio, and a ground gateway. No WiFi, no mobile network: this works where the flood took the infrastructure out." | — |
 | 0:30 | Press RESET | "The drone announces itself." | `HELLO` line |
-| 0:45 | A teammate walks in front of the camera, 2–3 m away, and stays 10 s | "The camera finds a person on board. It does not stream video: it sends their position first, 13 bytes." | `DETECT ... conf 0.8 at E.. N..` |
+| 0:45 | A teammate walks in front of the camera, 2–3 m away, and stays 10 s | "The camera finds a person on board. It does not stream video: when it is fairly sure it sends their position, 13 bytes, and a quick low-quality picture; when it is surer, a better one." | `DETECT POSSIBLE ...`, later `DETECT LIKELY ...` |
 | 1:00 | Wait | "It watches for a second and a half to pick the clearest view, then sends what the person looks like in 6 bytes, then one small picture." | `DESCRIBE track 1: wearing blue, upright`, then `ROI ... (complete)` |
 | 1:30 | Switch to the gallery | "This picture is about 550 bytes. A normal photo would be 15,000 bytes and take 24 seconds on this radio; this took under a second." | Picture card with colour swatch, bytes, "complete" |
 | 2:00 | Teammate walks out | "When the person leaves the view, we keep their last position." | `LOST track 1 ...` |

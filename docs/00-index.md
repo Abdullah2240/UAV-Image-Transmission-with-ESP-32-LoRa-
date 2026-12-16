@@ -28,6 +28,7 @@ As of 2026-12-03. Start here.
 | [08-lg01-gateway.md](08-lg01-gateway.md) | Dragino LG01-P 433 as the ground receiver: flash budget, flashing the ATmega328P, serial → TCP, ground station |
 | [09-hardware-results.md](09-hardware-results.md) | First full over-the-air session (15 Dec): measured bytes and airtime, the wire-speed fix, overheating and colour cast |
 | [10-quantization-tables.md](10-quantization-tables.md) | Do custom JPEG quantization tables beat the standard ones for 32x32 person tiles? Measured on 30 crops |
+| [11-airtime-and-picture-modes.md](11-airtime-and-picture-modes.md) | What a picture costs at SF7, picture quality modes, the three certainty levels |
 | [demo-day.md](demo-day.md) | Demo setup, script, troubleshooting, rehearsal checklist |
 
 ## Code

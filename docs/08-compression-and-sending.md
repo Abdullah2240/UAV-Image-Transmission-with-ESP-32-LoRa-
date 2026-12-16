@@ -29,7 +29,7 @@ A full 640×480 JPEG would be about 15 KB, roughly 24 s at SF7. A person costs a
 | Quality follows the link | Each ACK reports the signal; strong link q=40, medium 30, weak 20 | Live: q rose from 30 to 40 at SNR 10 dB on 11 Dec, pictures visibly sharper |
 | **Best view** (new) | The person is watched for 1.5 s and the highest-confidence frame is sent | Same bytes; a blurred or half-in-frame first view is replaced. Measured on hardware next session |
 | **DESCRIBE** (new) | 6 bytes: clothing colour (RGB565) + posture | At long range a picture takes 4 s (SF10) to 17 s (SF12); the description takes 0.25 s to 1 s |
-| Pixels only after confirmation | One frame ≥ 0.6, or 3 of 5 frames ≥ 0.4, before anything is sent | Zero false reports in simulation (doc 07) |
+| Pixels only with evidence (three levels, 15 Dec) | Possible person: low-quality picture; likely person: a better one; one frame is never enough unless ≥ 85% | 25–30% less airtime than the earlier single rule, same people found (doc 11) |
 | Ground double-check | A trained YOLO checks every received picture | Filters persistent false positives the camera's small model makes (chair, wall text on 11 Dec) |
 
 ## Ideas we tested and rejected (11 Dec benchmark)
