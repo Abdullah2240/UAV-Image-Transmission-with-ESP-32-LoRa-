@@ -6,8 +6,11 @@ Set-Location (Split-Path $PSScriptRoot -Parent)
 $root = (Get-Location).Path
 Write-Host "Project: $root   code: $(git log --oneline -1)" -ForegroundColor Cyan
 $py = Join-Path $root '.venv-lab\Scripts\python.exe'
-if (-not (Test-Path $py)) { Write-Host 'STOP: .venv-lab missing: run lab\run_windows_auto.ps1 first' -ForegroundColor Red; return }
-if (-not (Test-Path detector\data\sar\summary.json)) { Write-Host 'STOP: photos not prepared yet: run lab\run_windows_auto.ps1' -ForegroundColor Red; return }
+if (-not (Test-Path $py) -or -not (Test-Path detector\data\sar\summary.json)) {
+  Write-Host '== First run on this PC: setup, downloads and preparing the photos (1-2 h, needs no input after the GitHub sign-in)' -ForegroundColor Cyan
+  powershell -ExecutionPolicy Bypass -File lab\run_windows_auto.ps1 -DataOnly
+  if (-not (Test-Path detector\data\sar\summary.json)) { Write-Host 'STOP: setup or data step failed: send a photo of the red text above' -ForegroundColor Red; return }
+}
 if (-not (git config user.name)) { Write-Host 'STOP: git config --global user.name "Abdullah2240"' -ForegroundColor Red; return }
 $log = Join-Path $root 'lab\train-output.log'
 

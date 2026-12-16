@@ -8,7 +8,8 @@ param(
   [int]$Epochs = 100,
   [int]$Batch = 32,
   [string]$Name = "sar_yolo11n",
-  [switch]$Smoke
+  [switch]$Smoke,
+  [switch]$DataOnly  # stop after the training set is built (tmp\next.ps1 then trains with its own settings)
 )
 $ErrorActionPreference = "Stop"
 $ProgressPreference = "SilentlyContinue"
@@ -106,6 +107,7 @@ if ($SardUrl -and -not (Test-Path "$raw\sard")) {
 Write-Host "== Building the training set"
 Push-Location detector
 & $vpy build_dataset.py; Invoke-Native "build_dataset"
+if ($DataOnly) { Pop-Location; Write-Host "== Data ready $(Get-Date)"; Stop-Transcript | Out-Null; exit 0 }
 
 if ($Smoke) { $Epochs = 3; $Name = "smoke" }
 Write-Host "== Training $Name ($Epochs epochs) $(Get-Date)"

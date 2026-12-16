@@ -2,6 +2,9 @@
 #   powershell -ExecutionPolicy Bypass -File lab\run_windows_auto.ps1
 # Finds the project on any drive, keeps all temporary files on that drive, reuses a PyTorch that is already on the PC
 # (without changing it), resumes cut-off downloads, then runs run_windows.ps1. Safe to start again at any time.
+#   -DataOnly: stop once the training set is built.
+param([switch]$DataOnly)
+$dataOnlyArg = if ($DataOnly) { @('-DataOnly') } else { @() }
 & {
 Write-Host 'Looking for the project folder on all drives...'
 $drives = @(Get-PSDrive -PSProvider FileSystem | Where-Object { $_.Free -gt 40GB } | Sort-Object Free -Descending)
@@ -94,7 +97,7 @@ if (-not (Test-Path "$raw\heridal")) {
 
 Write-Host '== 4. Everything else: second dataset, training, upload' -ForegroundColor Cyan
 foreach ($try in 1..20) {
-  powershell -ExecutionPolicy Bypass -File lab\run_windows.ps1
+  powershell -ExecutionPolicy Bypass -File lab\run_windows.ps1 @dataOnlyArg
   if ($LASTEXITCODE -eq 0) { Write-Host 'ALL DONE' -ForegroundColor Green; return }
   # only a cut-off download is worth another try; anything else needs a person
   $last = Get-Content lab\windows-run.log -Tail 40 -ErrorAction SilentlyContinue | Out-String
