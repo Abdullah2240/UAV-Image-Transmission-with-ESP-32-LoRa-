@@ -65,6 +65,21 @@ push_status "starting"
 REPORTER=$!
 trap 'kill $REPORTER 2>/dev/null; rm -f "$STATE_FILE"' EXIT
 
+say "1a. Network check (PyPI and the PyTorch server)"
+reach() { curl -sS -o /dev/null -m 15 "$@" 2>/dev/null; }
+for url in https://pypi.org/simple/pip/ https://download.pytorch.org/whl/cu128/torch/; do
+  if reach "$url"; then echo "   OK  $url"
+  elif reach -4 "$url"; then
+    echo "   $url works only over IPv4: this network's IPv6 route is broken (pip then hangs silently)"
+    if ! grep -q '^precedence ::ffff:0:0/96 100' /etc/gai.conf 2>/dev/null; then
+      echo "   making this PC prefer IPv4 (adds one line to /etc/gai.conf; delete it to undo)"
+      echo 'precedence ::ffff:0:0/96 100' | sudo tee -a /etc/gai.conf >/dev/null || stop "could not change /etc/gai.conf"
+    fi
+  else
+    stop "cannot reach $url at all: this network blocks it. Use a phone hotspot for the setup step, then run again"
+  fi
+done
+
 say "1. Setup (once)"
 export PIP_RESUME_RETRIES=1000 PIP_RETRIES=50 PIP_TIMEOUT=60  # big downloads keep resuming on a flaky network
 if ! { [ -x .venv-lab/bin/python ] && .venv-lab/bin/python -c "import torch, ultralytics; assert torch.cuda.is_available()" 2>/dev/null; }; then

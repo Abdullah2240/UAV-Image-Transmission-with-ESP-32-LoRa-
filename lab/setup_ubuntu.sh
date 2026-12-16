@@ -23,7 +23,8 @@ python3 -m venv .venv-lab
 source .venv-lab/bin/activate
 pip install -q --upgrade pip
 # RTX 50-series (Blackwell) needs PyTorch built for CUDA 12.8 or newer
-pip install -q torch torchvision --index-url https://download.pytorch.org/whl/cu128
+echo "   downloading PyTorch with CUDA (about 3-4 GB): progress below"
+pip install --progress-bar on torch torchvision --index-url https://download.pytorch.org/whl/cu128
 pip install -q ultralytics==8.4.226 pillow numpy huggingface_hub pytest
 
 echo "== Check"
