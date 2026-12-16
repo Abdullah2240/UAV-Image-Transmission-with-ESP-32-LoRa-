@@ -11,7 +11,22 @@ LOG="$ROOT/lab/train-output.log"
 NAME=sar_yolo11n
 STATE_FILE=$(mktemp)
 stop() { echo -e "\e[31mSTOP: $*\e[0m"; push_status "stopped: $*"; exit 1; }
-say() { echo -e "\e[36m== $*\e[0m"; echo "$*" > "$STATE_FILE"; }
+say() { echo -e "\e[36m== $(date +%H:%M:%S) $*\e[0m"; echo "$*" > "$STATE_FILE"; }
+START=$(date +%s)
+rx_bytes() { awk 'NR>2 && $1 !~ /^lo:/ {sum += $2} END {print sum+0}' /proc/net/dev; }
+ticker() {  # one status line every 30 s on the main screen, so a quiet step never looks frozen
+  local prev now
+  prev=$(rx_bytes)
+  while sleep 30; do
+    now=$(rx_bytes)
+    printf '\e[90m   .. %s | %s | %dm elapsed | net %d MB in 30 s | venv %s | data %s | prepared %s photos | gpu %s\e[0m\n' \
+      "$(date +%H:%M:%S)" "$(cat "$STATE_FILE" 2>/dev/null)" $(( ($(date +%s) - START) / 60 )) $(( (now - prev) / 1048576 )) \
+      "$(du -sh .venv-lab 2>/dev/null | cut -f1)" "$(du -sh detector/data 2>/dev/null | cut -f1)" \
+      "$(find detector/data/sar/images -type f 2>/dev/null | wc -l)" \
+      "$(nvidia-smi --query-gpu=utilization.gpu,memory.used --format=csv,noheader 2>/dev/null)"
+    prev=$now
+  done
+}
 
 push_status() {  # snapshot -> branch lab-log, without touching main or the working tree
   local snap idx csv rounds tree parent commit
@@ -63,7 +78,9 @@ push_status "starting"
 # progress snapshot every 10 minutes through every step (setup, downloads, preparing photos, training)
 ( while sleep 600; do push_status "$(cat "$STATE_FILE" 2>/dev/null)"; done ) &
 REPORTER=$!
-trap 'kill $REPORTER 2>/dev/null; rm -f "$STATE_FILE"' EXIT
+ticker &
+TICKER=$!
+trap 'kill $REPORTER $TICKER 2>/dev/null; rm -f "$STATE_FILE"' EXIT
 
 say "1a. Network check (PyPI and the PyTorch server)"
 reach() { curl -sS -o /dev/null -m 15 "$@" 2>/dev/null; }
