@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Whole training run on a Mac with Apple silicon (M1/M2/M3...): setup, data, training on the Apple GPU, upload.
-#   bash lab/run_mac.sh                 full run (EPOCHS=50 by default: about 4-8 h on an M3 Pro)
+#   bash lab/run_mac.sh                 full run (EPOCHS=30 by default: about 6-9 h on an M3 Pro)
 #   EPOCHS=1 NAME=smoke bash lab/run_mac.sh   one round after the data is ready, to check it works (no upload)
 #   SARD_URL="<roboflow link>" bash lab/run_mac.sh   also use SARD
 # Needs: macOS on Apple silicon, Python 3.12 (python.org or `brew install python@3.12`), git, ~50 GB free.
@@ -9,8 +9,9 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 ROOT=$(pwd)
 LOG="$ROOT/lab/mac-run.log"
-EPOCHS=${EPOCHS:-50}
+EPOCHS=${EPOCHS:-30}
 BATCH=${BATCH:-16}
+WORKERS=${WORKERS:-8}   # picture-loading helpers: the M3 Pro has 11-12 cores
 NAME=${NAME:-sar_yolo11n}
 exec > >(tee -a "$LOG") 2>&1
 stop() { echo "STOP: $*"; exit 1; }
@@ -71,8 +72,8 @@ if [ ! -f detector/data/sar/summary.json ]; then
   (cd detector && "$VPY" build_dataset.py)
 fi
 
-echo "== 3. Training $NAME: $EPOCHS rounds, batch $BATCH, Apple GPU   $(date)"
-(cd detector && caffeinate -dims "$VPY" train.py --device mps --epochs "$EPOCHS" --batch "$BATCH" --workers 4 --name "$NAME")
+echo "== 3. Training $NAME: $EPOCHS rounds, batch $BATCH, $WORKERS helpers, Apple GPU   $(date)"
+(cd detector && caffeinate -dims "$VPY" train.py --device mps --epochs "$EPOCHS" --batch "$BATCH" --workers "$WORKERS" --name "$NAME")
 if [ "$NAME" = smoke ]; then echo "== check passed $(date): now run  bash lab/run_mac.sh"; exit 0; fi
 
 echo "== 4. Upload"
