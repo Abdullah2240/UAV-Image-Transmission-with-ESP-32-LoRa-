@@ -9,8 +9,9 @@ cd "$(dirname "$0")/.."
 ROOT=$(pwd)
 LOG="$ROOT/lab/train-output.log"
 NAME=sar_yolo11n
+STATE_FILE=$(mktemp)
 stop() { echo -e "\e[31mSTOP: $*\e[0m"; push_status "stopped: $*"; exit 1; }
-say() { echo -e "\e[36m== $*\e[0m"; }
+say() { echo -e "\e[36m== $*\e[0m"; echo "$*" > "$STATE_FILE"; }
 
 push_status() {  # snapshot -> branch lab-log, without touching main or the working tree
   local snap idx csv rounds tree parent commit
@@ -21,6 +22,7 @@ push_status() {  # snapshot -> branch lab-log, without touching main or the work
     echo "updated: $(date '+%Y-%m-%d %H:%M:%S')   host: $(hostname)"
     echo "state: $1"
     echo "rounds done: $rounds / 100"
+    echo "downloaded: heridal $(du -sh detector/data/raw/heridal* 2>/dev/null | awk '{print $1}' | tr '\n' ' ')| afo $(du -sh detector/data/raw/afo 2>/dev/null | cut -f1) | prepared images $(find detector/data/sar/images -type f 2>/dev/null | wc -l)"
     echo "gpu (use, memory, temp): $(nvidia-smi --query-gpu=utilization.gpu,memory.used,temperature.gpu --format=csv,noheader 2>/dev/null)"
     echo "free disk: $(df -BG --output=avail . | tail -1 | tr -d ' ')"
   } > "$snap/status.txt"
@@ -58,6 +60,10 @@ git push --dry-run -q 2>/dev/null || stop "GitHub sign-in failed. Run: git push 
 nvidia-smi --query-gpu=name,driver_version,memory.total --format=csv,noheader
 echo "   free disk: ${free} GB   git: OK"
 push_status "starting"
+# progress snapshot every 10 minutes through every step (setup, downloads, preparing photos, training)
+( while sleep 600; do push_status "$(cat "$STATE_FILE" 2>/dev/null)"; done ) &
+REPORTER=$!
+trap 'kill $REPORTER 2>/dev/null; rm -f "$STATE_FILE"' EXIT
 
 say "1. Setup (once)"
 if ! { [ -x .venv-lab/bin/python ] && .venv-lab/bin/python -c "import torch, ultralytics; assert torch.cuda.is_available()" 2>/dev/null; }; then
@@ -94,9 +100,6 @@ if [ ! -f detector/data/sar/summary.json ]; then
 fi
 
 say "3. Training $NAME, 100 rounds   $(date)   (also in lab/train-output.log)"
-( while sleep 600; do push_status "training"; done ) &
-REPORTER=$!
-trap 'kill $REPORTER 2>/dev/null' EXIT
 (cd detector && "$PY" train.py --device 0 --epochs 100 --batch 32 --workers 8 --name "$NAME") 2>&1 | tee "$LOG"
 code=${PIPESTATUS[0]}
 if [ "$code" -ne 0 ] && grep -qi "out of memory" "$LOG"; then
