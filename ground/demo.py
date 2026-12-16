@@ -86,6 +86,9 @@ def watch_uno(ser) -> None:
             say("!! The laptop lost the Uno (USB). Usual cause: the camera takes its power from the Uno. "
                 "Give the camera its own 5 V supply, then restart demo.bat.")
             return
+        if line.startswith("CAM "):  # the camera's own log, forwarded by the Uno (demo builds)
+            print(f"   cam| {line[4:]}", flush=True)
+            continue
         if not line.startswith("MODEM"):
             continue
         nums = [int(x) for x in line.replace(",", " ").split() if x.isdigit()]

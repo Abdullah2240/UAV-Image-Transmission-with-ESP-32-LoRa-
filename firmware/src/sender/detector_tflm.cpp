@@ -16,6 +16,7 @@
 #include "tensorflow/lite/schema/schema_generated.h"
 #include "tflm/person_detect_model_data.h"
 #include "vision.h"
+#include "camlog.h"  // last: routes Serial to the camera log
 
 #define DET_PERSON_MIN 0.55f  // model probability to accept a region as a person
 #define DET_MAX_COLOUR 2      // colour-contrast candidates checked per frame (each costs one inference)

@@ -86,6 +86,14 @@ static int hexval(char c) {
 static void feed(char c) {  // decodes "TX <hex>\n" without buffering the text (2 KB of RAM)
   if (c == '\r') return;
   if (c == '\n') {
+#ifdef MODEM_SAFE_LINES
+    if (state == 11) {  // end of a camera log line: already forwarded to USB
+      Serial.println();
+      state = 0;
+      line_chars = 0;
+      return;
+    }
+#endif
     bool valid = state == 3 && txlen >= 2 && hi < 0;
     if (!valid && line_chars > 0) {  // garbled on the wire
       modem_bad++;
@@ -113,7 +121,17 @@ static void feed(char c) {  // decodes "TX <hex>\n" without buffering the text (
   }
   line_chars++;
   switch (state) {
+#ifdef MODEM_SAFE_LINES
+    // "L <text>": a line of the camera's own log, forwarded to the laptop on USB as "CAM <text>"
+    case 0: state = c == 'T' ? 1 : c == 'L' ? 10 : 9; break;
+    case 10:
+      state = c == ' ' ? 11 : 9;
+      if (state == 11) Serial.print(F("CAM "));
+      break;
+    case 11: Serial.write(c); break;
+#else
     case 0: state = c == 'T' ? 1 : 9; break;
+#endif
     case 1: state = c == 'X' ? 2 : 9; break;
     case 2: state = c == ' ' ? 3 : 9; break;
     case 3: {

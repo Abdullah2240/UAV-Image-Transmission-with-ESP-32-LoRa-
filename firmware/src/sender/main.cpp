@@ -13,6 +13,9 @@
 #include "roi_codec.h"
 #include "sar_policy.h"
 #include "vision.h"
+#include "camlog.h"  // last: routes Serial to the camera log
+
+CamLog camlog;
 
 #define MAX_FRAME_DETS 8
 #define HDR_MAX 1024
