@@ -1,0 +1,6 @@
+# Lab PC, Python 3.12 on Windows. TensorFlow on native Windows trains on the CPU only (no GPU after 2.10),
+# which is fine for this model size.
+tensorflow==2.18.1
+numpy==2.0.2
+pillow==11.0.0
+pytest==8.3.4
