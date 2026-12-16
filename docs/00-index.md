@@ -27,6 +27,7 @@ As of 2026-12-03. Start here.
 | [08-compression-and-sending.md](08-compression-and-sending.md) | What is sent per person (description, best view, one picture) and the 11 Dec scheme benchmark |
 | [08-lg01-gateway.md](08-lg01-gateway.md) | Dragino LG01-P 433 as the ground receiver: flash budget, flashing the ATmega328P, serial → TCP, ground station |
 | [09-hardware-results.md](09-hardware-results.md) | First full over-the-air session (15 Dec): measured bytes and airtime, the wire-speed fix, overheating and colour cast |
+| [10-quantization-tables.md](10-quantization-tables.md) | Do custom JPEG quantization tables beat the standard ones for 32x32 person tiles? Measured on 30 crops |
 | [demo-day.md](demo-day.md) | Demo setup, script, troubleshooting, rehearsal checklist |
 
 ## Code
