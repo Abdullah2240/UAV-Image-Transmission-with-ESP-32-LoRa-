@@ -29,6 +29,7 @@ As of 2026-12-03. Start here.
 | [09-hardware-results.md](09-hardware-results.md) | First full over-the-air session (15 Dec): measured bytes and airtime, the wire-speed fix, overheating and colour cast |
 | [10-quantization-tables.md](10-quantization-tables.md) | Do custom JPEG quantization tables beat the standard ones for 32x32 person tiles? Measured on 30 crops |
 | [11-airtime-and-picture-modes.md](11-airtime-and-picture-modes.md) | What a picture costs at SF7, picture quality modes, the three certainty levels |
+| [12-on-board-detector-timing.md](12-on-board-detector-timing.md) | Measured on the board: 8.3 s per inference, 59 s per frame, so the certainty thresholds need minutes of standing still |
 | [demo-day.md](demo-day.md) | Demo setup, script, troubleshooting, rehearsal checklist |
 
 ## Code
