@@ -38,10 +38,10 @@ def no_pinned_memory() -> None:
 
 
 def per_source_val(model, data_dir: Path, imgsz: int) -> dict:
-    """Validates on each source's val images separately (HERIDAL / SARD numbers comparable with papers)."""
+    """Validates on each source's val images separately (HERIDAL / SARD numbers comparable with papers; COCO = people close to the camera)."""
     out = {}
     val_dir = data_dir / "images" / "val"
-    for source in ("heridal", "sard", "afo"):
+    for source in ("heridal", "sard", "afo", "coco"):
         imgs = sorted(p for p in val_dir.iterdir() if p.name.startswith(source + "_"))
         if not imgs:
             continue

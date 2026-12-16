@@ -71,8 +71,11 @@ def fetch(url: str, dest: Path, tries: int = 8) -> None:
     for t in range(tries):
         try:
             with urllib.request.urlopen(url, timeout=60) as r, open(tmp, "wb") as f:
+                expected = int(r.headers.get("Content-Length", -1))
                 while chunk := r.read(1 << 20):
                     f.write(chunk)
+            if expected >= 0 and tmp.stat().st_size != expected:
+                raise OSError(f"cut off at {tmp.stat().st_size} of {expected} bytes")
             tmp.replace(dest)
             return
         except OSError as e:
