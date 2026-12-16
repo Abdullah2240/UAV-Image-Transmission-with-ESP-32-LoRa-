@@ -81,6 +81,37 @@ class Acker:
         return P.encode(ack)
 
 
+_STD_LUMA = [16, 11, 10, 16, 24, 40, 51, 61, 12, 12, 14, 19, 26, 58, 60, 55, 14, 13, 16, 24, 40, 57, 69, 56, 14, 17, 22, 29,
+             51, 87, 80, 62, 18, 22, 37, 56, 68, 109, 103, 77, 24, 35, 55, 64, 81, 104, 113, 92, 49, 64, 78, 87, 103, 121,
+             120, 101, 72, 92, 95, 98, 112, 100, 103, 99]
+_STD_CHROMA = [17, 18, 24, 47, 99, 99, 99, 99, 18, 21, 26, 66, 99, 99, 99, 99, 24, 26, 56, 99, 99, 99, 99, 99, 47, 66, 99, 99,
+               99, 99, 99, 99] + [99] * 32
+_ZIGZAG = [0, 1, 8, 16, 9, 2, 3, 10, 17, 24, 32, 25, 18, 11, 4, 5, 12, 19, 26, 33, 40, 48, 41, 34, 27, 20, 13, 6, 7, 14, 21, 28,
+           35, 42, 49, 56, 57, 50, 43, 36, 29, 22, 15, 23, 30, 37, 44, 51, 58, 59, 52, 45, 38, 31, 39, 46, 53, 60, 61, 54, 47,
+           55, 62, 63]
+
+
+def rescale_header(header: bytes, quality: int) -> bytes:
+    """Same JPEG header with its 8-bit quantisation tables replaced by the standard tables at `quality` (IJG scaling:
+    5000/q below 50, 200-2q from 50), table 0 = luma, table 1 = chroma."""
+    s = 5000 // quality if quality < 50 else 200 - 2 * quality
+    out, i = bytearray(header), 2
+    while i + 4 <= len(out) and out[i] == 0xFF:
+        marker, seg = out[i + 1], struct.unpack(">H", out[i + 2:i + 4])[0]
+        if marker == 0xDB:
+            j = i + 4
+            while j < i + 2 + seg:
+                tid = out[j] & 0x0F
+                std = _STD_LUMA if tid == 0 else _STD_CHROMA
+                vals = [max(1, min(255, (v * s + 50) // 100)) for v in std]
+                out[j + 1:j + 65] = bytes(vals[z] for z in _ZIGZAG)
+                j += 65
+        if marker == 0xDA:
+            break
+        i += 2 + seg
+    return bytes(out)
+
+
 class GroundStation:
     def __init__(self, out_dir: Path, verifier=None, fix_colour: bool = True, header_dir: Path | None = None):
         """verifier: optional callable(PIL.Image) -> person confidence, run on every rebuilt ROI.
@@ -179,6 +210,19 @@ class GroundStation:
         elif isinstance(p, P.Lost):
             print(f"LOST track {p.track} last at E{p.east_m:+.1f} N{p.north_m:+.1f} m")
 
+    def header_for(self, quality: int, tile_w: int, tile_h: int, mode: int) -> bytes | None:
+        """The JPEG header for these settings: the one the drone sent, or else rebuilt from any cached header of the
+        same tile size. Headers of different qualities differ only in their quantisation tables, which follow the
+        standard IJG scaling (checked byte for byte on the camera's q30/q40 headers). This keeps pictures decodable
+        when the gateway acknowledged a header that never reached the laptop (the drone then never resends it)."""
+        key = (quality, tile_w, tile_h, mode)
+        if key not in self.headers:
+            base = next((h for (q, w, hh, m), h in self.headers.items() if (w, hh, m) == key[1:]), None)
+            if base is not None:
+                self.headers[key] = rescale_header(base, quality)
+                print(f"HDR q={quality} {tile_w}x{tile_h} rebuilt from a cached header (the drone's copy was lost)")
+        return self.headers.get(key)
+
     def roi_stem(self, track: int, roi: int) -> str:
         return (f"s{self.session}_" if self.session else "") + f"roi_t{track}_r{roi}"
 
@@ -190,7 +234,7 @@ class GroundStation:
         r = self.infos.pop(key)
         tiles = self.buffers.pop(key, {})
         self.done.add(key)
-        hdr = self.headers.get((r.quality, r.tile, r.tile, 0))
+        hdr = self.header_for(r.quality, r.tile, r.tile, 0)
         canvas = Image.new("RGB", (r.w, r.h), GREY)
         cols = r.w // r.tile
         self.last_missing = []

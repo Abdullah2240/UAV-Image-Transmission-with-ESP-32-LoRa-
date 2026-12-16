@@ -243,3 +243,25 @@ def test_gallery_shows_certainty_level_and_headers_are_shared(tmp_path):
         if not isinstance(p, P.Hdr):
             st2.handle(p, -60.0, 9.0)
     assert st2.info["rois"] and not st2.info["rois"][0]["missing"]
+
+
+def test_missing_header_is_rebuilt_from_another_quality(tmp_path):
+    h30 = (Path(__file__).resolve().parents[1] / "out" / "headers" / "q30_32x32_m0.bin")
+    h40 = h30.with_name("q40_32x32_m0.bin")
+    if not (h30.exists() and h40.exists()):  # real camera headers, only on the lab laptop
+        import pytest
+        pytest.skip("camera headers not present")
+    assert G.rescale_header(h40.read_bytes(), 30) == h30.read_bytes()
+    st = G.GroundStation(tmp_path)
+    st.headers[(40, 32, 32, 0)] = h40.read_bytes()
+    assert st.header_for(30, 32, 32, 0) == h30.read_bytes()
+
+
+def test_rescaled_header_decodes_a_tile_encoded_at_that_quality(tmp_path):
+    img = _test_image().crop((0, 0, 32, 32))
+    hdr40, _ = _jpeg_split(img, 40)
+    hdr20, body20 = _jpeg_split(img, 20)
+    rebuilt = G.rescale_header(hdr40, 20)
+    tile = Image.open(io.BytesIO(rebuilt + body20 + b"\xff\xd9"))
+    tile.load()
+    assert np.abs(np.asarray(tile.convert("RGB")).astype(int) - np.asarray(img).astype(int)).mean() < 20
