@@ -6,14 +6,22 @@
 //   each candidate -> square crop -> 96x96 grey -> model -> keep if P(person) >= DET_PERSON_MIN
 #ifdef USE_TFLM
 #include <Arduino.h>
+#ifndef TFLM_ESP_NN
 #include <TensorFlowLite_ESP32.h>
+#endif
 #include <esp_heap_caps.h>
 
 #include "detector.h"
+#ifndef TFLM_ESP_NN
 #include "tensorflow/lite/micro/micro_error_reporter.h"
+#endif
 #include "tensorflow/lite/micro/micro_interpreter.h"
 #include "tensorflow/lite/micro/micro_mutable_op_resolver.h"
+#ifdef TFLM_ESP_NN
+#include "tensorflow/lite/micro/schema/schema_generated.h"
+#else
 #include "tensorflow/lite/schema/schema_generated.h"
+#endif
 #include "tflm/person_detect_model_data.h"
 #include "vision.h"
 #include "camlog.h"  // last: routes Serial to the camera log
@@ -21,16 +29,41 @@
 #define DET_PERSON_MIN 0.55f  // model probability to accept a region as a person
 #define DET_MAX_COLOUR 2      // colour-contrast candidates checked per frame (each costs one inference)
 #define MODEL_SIZE 96
+#ifdef TFLM_ESP_NN
+#define ARENA_BYTES (110 * 1024)  // ESP-NN takes scratch buffers from the arena as well
+#else
 #define ARENA_BYTES (81 * 1024)
+#endif
 
 static tflite::MicroInterpreter* interp = nullptr;
 static TfLiteTensor* input = nullptr;
 
 static bool model_begin() {
+#ifndef TFLM_ESP_NN
   static tflite::MicroErrorReporter reporter;
+#endif
   const tflite::Model* model = tflite::GetModel(g_person_detect_model_data);
-  if (model->version() != TFLITE_SCHEMA_VERSION) return false;
-  uint8_t* arena = (uint8_t*)heap_caps_malloc(ARENA_BYTES, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+  if (model->version() != TFLITE_SCHEMA_VERSION) {
+    Serial.printf("person model: schema version %lu, runtime expects %d\n", (unsigned long)model->version(),
+                  TFLITE_SCHEMA_VERSION);
+    return false;
+  }
+  // Fast internal RAM first (largest block that fits), external PSRAM as the last resort (slower).
+  size_t arena_bytes = ARENA_BYTES;
+  size_t largest = heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+  uint8_t* arena = nullptr;
+  for (size_t want = ARENA_BYTES; !arena && want >= 64 * 1024; want -= 8 * 1024) {
+    arena = (uint8_t*)heap_caps_malloc(want, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+    if (arena) arena_bytes = want;
+  }
+  const char* where = "internal";
+  if (!arena) {
+    arena = (uint8_t*)heap_caps_malloc(ARENA_BYTES, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    arena_bytes = ARENA_BYTES;
+    where = "PSRAM (slower)";
+  }
+  Serial.printf("person model: arena %u bytes in %s (largest internal block was %u)\n", (unsigned)arena_bytes,
+                arena ? where : "nowhere", (unsigned)largest);
   if (!arena) return false;
   static tflite::MicroMutableOpResolver<5> ops;
   ops.AddAveragePool2D();
@@ -38,11 +71,29 @@ static bool model_begin() {
   ops.AddDepthwiseConv2D();
   ops.AddReshape();
   ops.AddSoftmax();
-  static tflite::MicroInterpreter it(model, ops, arena, ARENA_BYTES, &reporter);
-  if (it.AllocateTensors() != kTfLiteOk) return false;
+#ifdef TFLM_ESP_NN
+  static tflite::MicroInterpreter it(model, ops, arena, arena_bytes);
+#else
+  static tflite::MicroInterpreter it(model, ops, arena, arena_bytes, &reporter);
+#endif
+  if (it.AllocateTensors() != kTfLiteOk) {
+    Serial.println("person model: AllocateTensors failed (arena too small, or the model is not accepted)");
+    return false;
+  }
   interp = &it;
   input = it.input(0);
-  return true;
+#ifdef TFLM_ESP_NN
+  Serial.printf("person model: TFLM + ESP-NN, arena used %u of %u bytes\n", (unsigned)it.arena_used_bytes(), (unsigned)arena_bytes);
+#endif
+  // Self-test on a fixed pattern: the same input run on a PC must give the same two outputs (detector/esp).
+  int8_t* in = input->data.int8;
+  for (int i = 0; i < MODEL_SIZE * MODEL_SIZE; i++) in[i] = (int8_t)(((i % MODEL_SIZE) * 2 + (i / MODEL_SIZE)) % 256 - 128);
+  uint32_t t0 = millis();
+  bool ok = it.Invoke() == kTfLiteOk;
+  TfLiteTensor* out = it.output(0);
+  Serial.printf("person model self-test: %s in %lu ms, outputs %d %d\n", ok ? "ok" : "FAILED", (unsigned long)(millis() - t0),
+                out->data.int8[0], out->data.int8[1]);
+  return ok;
 }
 
 // Probability that the square region around box b contains a person.

@@ -1,0 +1,47 @@
+{
+  "name": "esp_nn",
+  "version": "1.6.0",
+  "description": "Espressif ESP-NN optimised kernels, ESP32 (MAC16) build (vendored from espressif/esp-nn v1.6.0, Apache-2.0)",
+  "license": "Apache-2.0",
+  "build": {
+    "srcDir": "src",
+    "includeDir": "include",
+    "srcFilter": [
+      "-<*>",
+      "+<activation_functions/esp_nn_relu_ansi.c>",
+      "+<activation_functions/esp_nn_hard_swish_ansi.c>",
+      "+<common/esp_nn_mean_ansi.c>",
+      "+<basic_math/esp_nn_add_ansi.c>",
+      "+<basic_math/esp_nn_mul_ansi.c>",
+      "+<convolution/esp_nn_conv_ansi.c>",
+      "+<convolution/esp_nn_conv_opt.c>",
+      "+<convolution/esp_nn_depthwise_conv_ansi.c>",
+      "+<convolution/esp_nn_depthwise_conv_opt.c>",
+      "+<fully_connected/esp_nn_fully_connected_ansi.c>",
+      "+<softmax/esp_nn_softmax_ansi.c>",
+      "+<softmax/esp_nn_softmax_opt.c>",
+      "+<logistic/esp_nn_logistic_ansi.c>",
+      "+<pooling/esp_nn_avg_pool_ansi.c>",
+      "+<pooling/esp_nn_max_pool_ansi.c>",
+      "+<common/esp_nn_multicore.c>",
+      "+<fully_connected/esp_nn_fc_mt.c>",
+      "+<convolution/esp_nn_conv_mt_split.c>",
+      "+<basic_math/esp_nn_mul_mt.c>",
+      "+<convolution/esp_nn_conv_esp32.c>",
+      "+<convolution/esp_nn_conv_mac16_esp32.S>",
+      "+<convolution/esp_nn_depthwise_conv_esp32.c>",
+      "+<convolution/esp_nn_depthwise_conv_mac16_esp32.S>",
+      "+<convolution/esp_nn_scratch_sizes_esp32.c>"
+    ],
+    "flags": [
+      "-O2",
+      "-Wno-unused-function",
+      "-I src/common",
+      "-DCONFIG_NN_OPTIMIZED=1",
+      "-DCONFIG_NN_OPTIMIZATIONS=1",
+      "-DCONFIG_NN_ESP32_MAC16=1",
+      "-DCONFIG_NN_DUAL_CORE_WORKER_STACK_SIZE=4096"
+    ],
+    "libArchive": true
+  }
+}
