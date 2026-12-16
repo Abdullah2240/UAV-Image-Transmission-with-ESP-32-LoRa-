@@ -1,0 +1,5 @@
+updated: 2026-12-16 13:32:44   host: ubuntu
+state: starting
+rounds done: 0 / 100
+gpu (use, memory, temp): 0 %, 272 MiB, 35
+free disk: 210G
