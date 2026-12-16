@@ -1,5 +1,5 @@
-updated: 2026-12-16 14:18:57   host: ubuntu
-state: stopped: setup failed: send a photo of the text above
+updated: 2026-12-16 14:19:02   host: ubuntu
+state: stopped: GitHub sign-in failed. Run: git push --dry-run  and sign in (token as password)
 rounds done: 0 / 100
-gpu (use, memory, temp): 0 %, 237 MiB, 33
+gpu (use, memory, temp): 0 %, 229 MiB, 34
 free disk: 209G
