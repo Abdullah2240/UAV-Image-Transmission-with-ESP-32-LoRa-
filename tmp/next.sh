@@ -66,6 +66,7 @@ REPORTER=$!
 trap 'kill $REPORTER 2>/dev/null; rm -f "$STATE_FILE"' EXIT
 
 say "1. Setup (once)"
+export PIP_RESUME_RETRIES=1000 PIP_RETRIES=50 PIP_TIMEOUT=60  # big downloads keep resuming on a flaky network
 if ! { [ -x .venv-lab/bin/python ] && .venv-lab/bin/python -c "import torch, ultralytics; assert torch.cuda.is_available()" 2>/dev/null; }; then
   bash lab/setup_ubuntu.sh || stop "setup failed: send a photo of the text above"
 fi
