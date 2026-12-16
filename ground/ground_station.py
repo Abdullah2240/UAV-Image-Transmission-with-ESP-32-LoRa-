@@ -15,7 +15,7 @@ import sys
 import time
 from pathlib import Path
 
-from PIL import Image
+from PIL import Image, ImageFile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "protocol"))
 import packets as P  # noqa: E402
@@ -200,8 +200,17 @@ class GroundStation:
                 self.last_missing.append(i)
                 continue
             try:
-                tile = Image.open(io.BytesIO(hdr + body + EOI))
-                tile.load()
+                # A truncated or corrupt tile must raise, so it is counted missing and re-requested.
+                # PIL's LOAD_TRUNCATED_IMAGES is process-wide and something else in the same process
+                # may have switched it on (detector/build_dataset.py does, for overnight runs), which
+                # would silently turn a lost tile into garbage pixels reported as "complete".
+                truncated_ok = ImageFile.LOAD_TRUNCATED_IMAGES
+                ImageFile.LOAD_TRUNCATED_IMAGES = False
+                try:
+                    tile = Image.open(io.BytesIO(hdr + body + EOI))
+                    tile.load()
+                finally:
+                    ImageFile.LOAD_TRUNCATED_IMAGES = truncated_ok
             except OSError:  # corrupted tile data
                 self.last_missing.append(i)
                 continue
