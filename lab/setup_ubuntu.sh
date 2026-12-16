@@ -16,7 +16,7 @@ fi
 
 echo "== System packages (needs sudo once)"
 sudo apt-get update -qq
-sudo apt-get install -y -qq python3-venv python3-pip git wget unzip
+sudo apt-get install -y -qq python3-venv python3-pip git wget curl unzip tmux
 
 echo "== Python environment: .venv-lab"
 python3 -m venv .venv-lab
