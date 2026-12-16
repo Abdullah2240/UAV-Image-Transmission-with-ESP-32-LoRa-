@@ -99,7 +99,26 @@ done
 
 say "1. Setup (once)"
 export PIP_RESUME_RETRIES=1000 PIP_RETRIES=50 PIP_TIMEOUT=60  # big downloads keep resuming on a flaky network
+CHECK='import sys, torch, torchvision; v = sys.version_info[:2]; ok = torch.cuda.is_available() and v[0] == 3 and 10 <= v[1] <= 13; print("%d.%d" % v if ok else "no")'
 if ! { [ -x .venv-lab/bin/python ] && .venv-lab/bin/python -c "import torch, ultralytics; assert torch.cuda.is_available()" 2>/dev/null; }; then
+  echo "   looking for a PyTorch with CUDA already on this PC (saves a 3-4 GB download)"
+  for lib in $(find /home /opt /usr/local /usr/lib -path '*site-packages/torch/lib/libtorch_cuda.so' 2>/dev/null | grep -v "$ROOT/.venv-lab"); do
+    site=$(dirname "$(dirname "$(dirname "$lib")")")
+    py=$(ls "$site"/../../../bin/python3 2>/dev/null | head -1)
+    [ -x "$py" ] || continue
+    ver=$("$py" -c "$CHECK" 2>/dev/null | tail -1)
+    echo "   found: $site  ->  ${ver}"
+    case "$ver" in 3.*) ;; *) continue ;; esac
+    rm -rf .venv-lab && "$py" -m venv .venv-lab && echo "$site" > ".venv-lab/lib/python$ver/site-packages/borrowed.pth"
+    .venv-lab/bin/python -m pip install -q ultralytics==8.4.226 pillow numpy huggingface_hub pytest
+    if .venv-lab/bin/python -c "import torch, ultralytics; assert torch.cuda.is_available()" 2>/dev/null; then
+      echo "   using that PyTorch (it is not changed)"; break
+    fi
+  done
+fi
+if ! { [ -x .venv-lab/bin/python ] && .venv-lab/bin/python -c "import torch, ultralytics; assert torch.cuda.is_available()" 2>/dev/null; }; then
+  echo "   none found: downloading PyTorch"
+  rm -rf .venv-lab
   bash lab/setup_ubuntu.sh || stop "setup failed: send a photo of the text above"
 fi
 PY="$ROOT/.venv-lab/bin/python"
