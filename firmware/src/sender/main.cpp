@@ -158,6 +158,14 @@ void setup() {
   delay(1500);
   Serial.println("\n== sender (drone) ==");
   Serial.printf("cpu %lu MHz, frame every %d ms\n", (unsigned long)getCpuFrequencyMhz(), FRAME_PERIOD_MS);
+  {
+    static const char* const MODE_NAME[3] = {"saver", "balanced", "detail"};
+    sar::PolicyConfig pc;
+    Serial.printf("picture mode %s: possible q%u %upx, likely q%u %upx\n", MODE_NAME[PICTURE_MODE],
+                  MODE_Q[PICTURE_MODE][1], MODE_PX[PICTURE_MODE][1], MODE_Q[PICTURE_MODE][2], MODE_PX[PICTURE_MODE][2]);
+    Serial.printf("levels: possible = mean >= %.2f over %d frames; likely = mean >= %.2f over %d frames or one >= %.2f\n",
+                  pc.possible_mean, pc.possible_frames, pc.likely_mean, pc.likely_frames, pc.likely_single);
+  }
   esp_err_t ce = camera_begin();
   Serial.printf("camera: %s\n", ce == ESP_OK ? "ok" : esp_err_to_name(ce));
   int16_t rs = link_begin();
@@ -192,7 +200,12 @@ void loop() {
   }
   float t = millis() / 1000.0f;
   Detection det[MAX_FRAME_DETS];
+  static uint32_t frame_no = 0;
+  uint32_t t_det = millis();
   int nd = detect_people(fb, det, MAX_FRAME_DETS);
+  Serial.printf("frame %lu: %d person box(es) in %lu ms", (unsigned long)++frame_no, nd, (unsigned long)(millis() - t_det));
+  for (int i = 0; i < nd; i++) Serial.printf(" [%d,%d %dx%d %.2f]", det[i].x, det[i].y, det[i].w, det[i].h, det[i].conf);
+  Serial.println();
 
   // Image boxes -> ground positions (camera pointing down, rotated by heading).
   Pose pose = get_pose();
@@ -215,6 +228,26 @@ void loop() {
 
   sar::Action acts[MAX_FRAME_DETS + 2];
   int na = policy.step(t, sd, nd, acts, MAX_FRAME_DETS + 2);
+  static const char* const LEVEL_NAME[3] = {"none", "POSSIBLE", "LIKELY"};
+  for (int i = 0; i < policy.tracker().count(); i++) {  // every track: what the policy thinks of it now
+    const sar::Track& tr = policy.tracker().at(i);
+    float sum = 0;
+    int k0 = tr.n_confs > 5 ? tr.n_confs - 5 : 0;
+    for (int k = k0; k < tr.n_confs; k++) sum += tr.confs[k];
+    Serial.printf("  track %u: seen %d, missed %d, last %.2f, mean5 %.2f, evidence %s, reported %s, at E%+.1f N%+.1f m\n",
+                  tr.id, tr.n_confs, tr.misses, tr.n_confs ? tr.confs[tr.n_confs - 1] : 0.0f,
+                  tr.n_confs > k0 ? sum / (tr.n_confs - k0) : 0.0f, LEVEL_NAME[policy.level(tr)],
+                  LEVEL_NAME[policy.level_of(tr.id)], tr.x[0], tr.x[1]);
+  }
+  static const char* const REASON_NAME[] = {"-", "new", "no_ack", "better_view", "upgrade"};
+  for (int i = 0; i < na; i++) {
+    const sar::Action& a = acts[i];
+    if (a.kind == sar::ActionKind::DETECT) Serial.printf("  decide: DETECT for %u person(s)\n", a.n_ids);
+    else if (a.kind == sar::ActionKind::ROI)
+      Serial.printf("  decide: PICTURE of track %u, %s, reason %s\n", a.ids[0], LEVEL_NAME[a.level > 2 ? 2 : a.level],
+                    REASON_NAME[(int)a.reason]);
+    else Serial.printf("  decide: LOST track %u\n", a.ids[0]);
+  }
 
   // The pictures the policy asked for are cropped while the frame is still held.
   for (int i = 0; i < na; i++) {
@@ -340,6 +373,9 @@ static void send_due_views(float t) {
   for (auto& v : views) {
     if (!v.used || (int32_t)(millis() - v.due_ms) < 0) continue;
 #ifdef SEND_DESCRIBE
+    Serial.printf("describe track %u: colour #%02x%02x%02x, pose %s\n", v.id, (v.colour >> 11) * 255 / 31,
+                  ((v.colour >> 5) & 0x3F) * 255 / 63, (v.colour & 0x1F) * 255 / 31,
+                  v.pose == 1 ? "upright" : v.pose == 2 ? "lying" : "unclear");
     send(pkt_describe(pkt, NODE_ID, seq, v.id, v.colour, v.pose), "DESCRIBE");
 #endif
     bool complete = send_roi(v.roi, v.id, v.level);
