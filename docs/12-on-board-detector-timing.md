@@ -1,5 +1,7 @@
 # 12 — On-board detector timing: why nothing is ever detected
 
+> **Update 16 Dec: fixed.** The cause was the 2020 `TensorFlowLite_ESP32` library (reference kernels). The `sender_demo_nn` build uses Espressif's esp-tflite-micro with ESP-NN (ESP32 MAC16 kernels): measured on the board **103 ms per check and 0.78–0.89 s per frame** (99 frames), 81× faster. A self-test on a fixed input gives −49/49 on the board against −51/51 for the same model on the PC. The numbers below describe the old library and are kept as the record of why it was replaced.
+
 As of 2026-12-16. Measured by reading the camera's own serial log (`detector_tflm.cpp` prints every
 candidate check) while a person stood in front of it. Raw capture reproduced below.
 

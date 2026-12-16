@@ -29,7 +29,8 @@ As of 2026-12-03. Start here.
 | [09-hardware-results.md](09-hardware-results.md) | First full over-the-air session (15 Dec): measured bytes and airtime, the wire-speed fix, overheating and colour cast |
 | [10-quantization-tables.md](10-quantization-tables.md) | Do custom JPEG quantization tables beat the standard ones for 32x32 person tiles? Measured on 30 crops |
 | [11-airtime-and-picture-modes.md](11-airtime-and-picture-modes.md) | What a picture costs at SF7, picture quality modes, the three certainty levels |
-| [12-on-board-detector-timing.md](12-on-board-detector-timing.md) | Measured on the board: 8.3 s per inference, 59 s per frame, so the certainty thresholds need minutes of standing still |
+| [12-on-board-detector-timing.md](12-on-board-detector-timing.md) | Measured on the board: 8.3 s per inference, 59 s per frame with the old library; **fixed 16 Dec: 103 ms per check, 0.8–0.9 s per frame (ESP-NN, `sender_demo_nn`)** |
+| [UAV-LoRa-hardware-report.docx](UAV-LoRa-hardware-report.docx) | IEEE-format paper on the 15 Dec hardware session (S. Hassan): delivery, cost per person vs a full frame, the wire-speed fix, camera aiming, colour correction; figures in `figures/hw15dec/` |
 | [demo-day.md](demo-day.md) | Demo setup, script, troubleshooting, rehearsal checklist |
 
 ## Code
