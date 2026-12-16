@@ -4,7 +4,7 @@ from pathlib import Path
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from policy import Policy, PolicyConfig, choose_sf  # noqa: E402
+from policy import LIKELY, POSSIBLE, Policy, PolicyConfig, choose_sf  # noqa: E402
 from tracker import Detection, Tracker  # noqa: E402
 
 DT = 1 / 6  # 6 fps
@@ -62,52 +62,70 @@ def kinds(actions, kind):
     return [a for frame in actions for a in frame if a.kind == kind]
 
 
-def test_single_low_confidence_frame_is_not_sent():
-    acts = run(Policy(), [[det(0, 0, conf=0.5)]] + [[]] * 3)
+# Three levels (docs/11): POSSIBLE = mean >= 0.5 over 3+ frames -> description + low-quality picture;
+# LIKELY = mean >= 0.65 over 5 frames, or one frame >= 0.85 -> a better picture once.
+
+def levels(actions):
+    return [(a.reason, a.level) for a in kinds(actions, "ROI")]
+
+
+def test_one_frame_is_never_enough_unless_very_sure():
+    acts = run(Policy(), [[det(0, 0, conf=0.8)]] + [[]] * 3)  # 80% once: the chair on 11 Dec scored that
     assert kinds(acts, "ROI") == [] and kinds(acts, "DETECT") == []
 
 
-def test_repeated_medium_confidence_confirms_once():
-    acts = run(Policy(), [[det(0, 0, conf=0.45)]] * 4)
-    rois = kinds(acts, "ROI")
-    assert len(rois) == 1
-    assert acts[2] and acts[2][0].kind == "DETECT"  # confirmed on 3rd hit
+def test_steady_medium_confidence_is_possible_only():
+    acts = run(Policy(), [[det(0, 0, conf=0.55)]] * 8, acks={3})
+    assert levels(acts) == [("new", POSSIBLE)]
+    assert acts[2] and acts[2][0].kind == "DETECT"  # possible on the 3rd frame
 
 
-def test_high_confidence_confirms_immediately():
-    acts = run(Policy(), [[det(0, 0, conf=0.8)]])
-    assert [a.kind for a in acts[0]] == ["DETECT", "ROI"]
+def test_possible_then_likely_sends_a_second_better_picture():
+    frames = [[det(0, 0, conf=0.55)]] * 3 + [[det(0, 0, conf=0.75)]] * 6
+    acts = run(Policy(), frames, acks={3, 4, 5, 6, 7, 8})
+    assert levels(acts) == [("new", POSSIBLE), ("upgrade", LIKELY)]
+    upgrade_frame = next(k for k, f in enumerate(acts) if any(a.reason == "upgrade" for a in f))
+    assert acts[upgrade_frame][0].kind == "DETECT"  # the ground learns the new level with the picture
+
+
+def test_very_sure_frame_is_likely_at_once():
+    acts = run(Policy(), [[det(0, 0, conf=0.9)]])
+    assert [a.kind for a in acts[0]] == ["DETECT", "ROI"] and acts[0][1].level == LIKELY
+
+
+def test_low_confidence_never_sends():
+    acts = run(Policy(), [[det(0, 0, conf=0.45)]] * 10)
+    assert kinds(acts, "ROI") == [] and kinds(acts, "DETECT") == []
 
 
 def test_pixels_sent_once_then_only_metadata_updates():
     cfg = PolicyConfig(update_every=6)
-    frames = [[det(0.1 * k, 0, conf=0.8)] for k in range(30)]
+    frames = [[det(0.1 * k, 0, conf=0.9)] for k in range(30)]
     acts = run(Policy(cfg), frames, acks={2})
     assert len(kinds(acts, "ROI")) == 1
     updates = kinds(acts, "DETECT")
     assert 4 <= len(updates) <= 6  # first report + one update every 6 frames
 
 
-def test_unacked_roi_is_resent_after_timeout():
+def test_unacked_roi_is_resent_after_timeout_at_the_same_level():
     cfg = PolicyConfig(roi_ack_timeout_s=1.0)
-    acts = run(Policy(cfg), [[det(0, 0, conf=0.8)]] * 12)  # 2 s, never acked
-    assert len(kinds(acts, "ROI")) == 2
+    acts = run(Policy(cfg), [[det(0, 0, conf=0.9)]] * 12)  # 2 s, never acked
+    assert levels(acts) == [("new", LIKELY), ("no_ack", LIKELY)]
 
 
-def test_much_better_view_triggers_resend():
-    frames = [[det(0, 0, conf=0.62, size=1.0)]] * 3 + [[det(0, 0, conf=0.9, size=2.2)]]
+def test_much_better_view_triggers_resend_once_likely():
+    frames = [[det(0, 0, conf=0.86, size=1.0)]] * 3 + [[det(0, 0, conf=0.99, size=2.2)]]
     acts = run(Policy(), frames, acks={1})
-    rois = kinds(acts, "ROI")
-    assert len(rois) == 2 and rois[1].reason == "better_view"
+    assert levels(acts) == [("new", LIKELY), ("better_view", LIKELY)]
 
 
 def test_lost_track_is_reported_once():
-    acts = run(Policy(PolicyConfig(max_misses=3)), [[det(0, 0, conf=0.8)]] + [[]] * 6, acks={1})
+    acts = run(Policy(PolicyConfig(max_misses=3)), [[det(0, 0, conf=0.9)]] + [[]] * 6, acks={1})
     assert len(kinds(acts, "LOST")) == 1
 
 
 def test_unconfirmed_track_lost_silently():
-    acts = run(Policy(PolicyConfig(max_misses=3)), [[det(0, 0, conf=0.45)]] + [[]] * 6)
+    acts = run(Policy(PolicyConfig(max_misses=3)), [[det(0, 0, conf=0.55)]] * 2 + [[]] * 6)
     assert kinds(acts, "LOST") == []
 
 
@@ -120,15 +138,15 @@ def test_choose_sf_picks_fastest_with_margin():
 
 def test_no_ack_retries_are_capped():
     cfg = PolicyConfig(roi_ack_timeout_s=0.5, max_roi_retries=2)
-    acts = run(Policy(cfg), [[det(0, 0, conf=0.8)]] * 30)  # 5 s, never acked
+    acts = run(Policy(cfg), [[det(0, 0, conf=0.9)]] * 30)  # 5 s, never acked
     assert len(kinds(acts, "ROI")) == 3  # first send + 2 retries
 
 
 def test_retry_timer_starts_when_sending_finishes():
     cfg = PolicyConfig(roi_ack_timeout_s=1.0)
     pol = Policy(cfg)
-    first = pol.step(0.0, [det(0, 0, conf=0.8)])
+    first = pol.step(0.0, [det(0, 0, conf=0.9)])
     assert [a.kind for a in first] == ["DETECT", "ROI"]
     pol.on_roi_sent(1, 3.0)  # blocking send finished at t = 3 s, no ACK
-    assert [a.kind for a in pol.step(3.5, [det(0, 0, conf=0.8)])] == []
-    assert "ROI" in [a.kind for a in pol.step(4.1, [det(0, 0, conf=0.8)])]
+    assert [a.kind for a in pol.step(3.5, [det(0, 0, conf=0.9)])] == []
+    assert "ROI" in [a.kind for a in pol.step(4.1, [det(0, 0, conf=0.9)])]

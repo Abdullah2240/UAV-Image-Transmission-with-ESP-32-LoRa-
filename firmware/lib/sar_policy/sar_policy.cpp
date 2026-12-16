@@ -148,12 +148,27 @@ Policy::State* Policy::state(uint8_t id, bool create) {
   return nullptr;
 }
 
-bool Policy::confirms(const Track& tr) const {
-  int start = tr.n_confs > cfg_.n_window ? tr.n_confs - cfg_.n_window : 0;
-  if (tr.confs[tr.n_confs - 1] >= cfg_.t_high) return true;
-  int hits = 0;
-  for (int i = start; i < tr.n_confs; i++) hits += tr.confs[i] >= cfg_.t_low;
-  return hits >= cfg_.k_hits;
+static float mean_last(const Track& tr, int n) {
+  int start = tr.n_confs > n ? tr.n_confs - n : 0;
+  float s = 0;
+  for (int i = start; i < tr.n_confs; i++) s += tr.confs[i];
+  return tr.n_confs > start ? s / (tr.n_confs - start) : 0.0f;
+}
+
+uint8_t Policy::level(const Track& tr) const {
+  if (tr.n_confs == 0) return LEVEL_NONE;
+  if (tr.confs[tr.n_confs - 1] >= cfg_.likely_single ||
+      (tr.n_confs >= cfg_.likely_frames && mean_last(tr, cfg_.likely_frames) >= cfg_.likely_mean))
+    return LEVEL_LIKELY;
+  int window = cfg_.possible_frames > cfg_.likely_frames ? cfg_.possible_frames : cfg_.likely_frames;
+  if (tr.n_confs >= cfg_.possible_frames && mean_last(tr, window) >= cfg_.possible_mean) return LEVEL_POSSIBLE;
+  return LEVEL_NONE;
+}
+
+uint8_t Policy::level_of(uint8_t id) const {
+  for (const auto& s : states_)
+    if (s.used && s.id == id) return s.level;
+  return LEVEL_NONE;
 }
 
 void Policy::mark_roi(const Track& tr, State& st, float t) {
@@ -192,16 +207,18 @@ int Policy::step(float t, const Detection* dets, int n_dets, Action* out, int ma
     if (tr.misses) continue;
     State* st = state(tr.id, true);
     if (!st) continue;
-    if (!st->confirmed) {
-      if (confirms(tr)) {
-        st->confirmed = true;
-        st->since_update = 0;
-        report.ids[report.n_ids++] = tr.id;
-        mark_roi(tr, *st, t);
-        rois[nr++] = Action{ActionKind::ROI, Reason::NEW, 1, {tr.id}, tr.last_det};
-      }
+    uint8_t lvl = level(tr);
+    if (lvl > st->level) {  // first report, or possible -> likely: a (better) picture, sent with a DETECT
+      Reason why = st->level == LEVEL_NONE ? Reason::NEW : Reason::UPGRADE;
+      st->level = lvl;
+      st->since_update = 0;
+      st->retries = 0;
+      report.ids[report.n_ids++] = tr.id;
+      mark_roi(tr, *st, t);
+      rois[nr++] = Action{ActionKind::ROI, why, 1, {tr.id}, tr.last_det, lvl};
       continue;
     }
+    if (st->level == LEVEL_NONE) continue;
     if (++st->since_update >= cfg_.update_every) {
       st->since_update = 0;
       report.ids[report.n_ids++] = tr.id;
@@ -211,11 +228,12 @@ int Policy::step(float t, const Detection* dets, int n_dets, Action* out, int ma
       if (st->retries < cfg_.max_roi_retries) {
         st->retries++;
         mark_roi(tr, *st, t);
-        rois[nr++] = Action{ActionKind::ROI, Reason::NO_ACK, 1, {tr.id}, d};
+        rois[nr++] = Action{ActionKind::ROI, Reason::NO_ACK, 1, {tr.id}, d, st->level};
       }
-    } else if (d.conf >= st->sent_conf + cfg_.better_conf_gain || d.size_m >= st->sent_size * cfg_.better_size_ratio) {
+    } else if (st->level == LEVEL_LIKELY &&
+               (d.conf >= st->sent_conf + cfg_.better_conf_gain || d.size_m >= st->sent_size * cfg_.better_size_ratio)) {
       mark_roi(tr, *st, t);
-      rois[nr++] = Action{ActionKind::ROI, Reason::BETTER_VIEW, 1, {tr.id}, d};
+      rois[nr++] = Action{ActionKind::ROI, Reason::BETTER_VIEW, 1, {tr.id}, d, st->level};
     }
   }
   int n = 0;
@@ -223,7 +241,7 @@ int Policy::step(float t, const Detection* dets, int n_dets, Action* out, int ma
   for (int i = 0; i < nr && n < max_out; i++) out[n++] = rois[i];
   for (int i = 0; i < nd; i++) {
     State* st = state(dropped[i].id, false);
-    bool was_confirmed = st && st->confirmed;
+    bool was_confirmed = st && st->level != LEVEL_NONE;
     if (st) st->used = false;
     if (was_confirmed && n < max_out) {
       Action lost = {};

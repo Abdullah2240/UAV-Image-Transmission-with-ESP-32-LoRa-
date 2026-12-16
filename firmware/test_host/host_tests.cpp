@@ -89,14 +89,15 @@ static void test_two_people() {
 struct Counts {
   int detect = 0, roi = 0, lost = 0;
   sar::Reason last_roi = sar::Reason::NONE;
+  uint8_t first_level = 0, last_level = 0;
 };
 
-// frames: conf/size per frame (conf < 0 = no detection). ack_frame: frame at which pending ROIs are acked.
+// frames: conf/size per frame (conf < 0 = no detection). ack_frame: from this frame on, pending ROIs are acked.
 static Counts run(sar::Policy& pol, const float* conf, const float* size, int n, int ack_frame = -1) {
   Counts c;
   sar::Action acts[8];
   for (int k = 0; k < n; k++) {
-    if (k == ack_frame)
+    if (ack_frame >= 0 && k >= ack_frame)
       for (int id = 1; id < 20; id++)
         if (pol.roi_pending((uint8_t)id)) pol.on_roi_acked((uint8_t)id);
     sar::Detection d = det(0, 0, conf[k], size ? size[k] : 1.0f);
@@ -104,8 +105,9 @@ static Counts run(sar::Policy& pol, const float* conf, const float* size, int n,
     for (int i = 0; i < na; i++) {
       if (acts[i].kind == sar::ActionKind::DETECT) c.detect++;
       if (acts[i].kind == sar::ActionKind::ROI) {
-        c.roi++;
+        if (c.roi++ == 0) c.first_level = acts[i].level;
         c.last_roi = acts[i].reason;
+        c.last_level = acts[i].level;
       }
       if (acts[i].kind == sar::ActionKind::LOST) c.lost++;
     }
@@ -114,24 +116,44 @@ static Counts run(sar::Policy& pol, const float* conf, const float* size, int n,
 }
 
 static void test_policy() {
-  {
+  {  // one 80% frame is not enough (the chair on 11 Dec scored that)
     sar::Policy pol;
-    float conf[] = {0.5f, -1, -1, -1};
+    float conf[] = {0.8f, -1, -1, -1};
     Counts c = run(pol, conf, nullptr, 4);
     CHECK(c.roi == 0 && c.detect == 0);
   }
-  {
+  {  // steady 55%: possible only, one low-quality picture
     sar::Policy pol;
-    float conf[] = {0.45f, 0.45f, 0.45f, 0.45f};
-    Counts c = run(pol, conf, nullptr, 4);
-    CHECK(c.roi == 1);
+    float conf[] = {0.55f, 0.55f, 0.55f, 0.55f, 0.55f, 0.55f, 0.55f, 0.55f};
+    Counts c = run(pol, conf, nullptr, 8, 3);
+    CHECK(c.roi == 1 && c.first_level == sar::LEVEL_POSSIBLE);
+  }
+  {  // possible, then likely: a second, better picture
+    sar::Policy pol;
+    float conf[] = {0.55f, 0.55f, 0.55f, 0.75f, 0.75f, 0.75f, 0.75f, 0.75f, 0.75f};
+    Counts c = run(pol, conf, nullptr, 9, 3);
+    CHECK(c.roi == 2 && c.first_level == sar::LEVEL_POSSIBLE && c.last_level == sar::LEVEL_LIKELY &&
+          c.last_roi == sar::Reason::UPGRADE);
+  }
+  {  // one 90% frame: likely at once
+    sar::Policy pol;
+    float conf[] = {0.9f};
+    Counts c = run(pol, conf, nullptr, 1);
+    CHECK(c.roi == 1 && c.detect == 1 && c.first_level == sar::LEVEL_LIKELY);
+  }
+  {  // 45% never sends
+    sar::Policy pol;
+    float conf[10];
+    for (float& x : conf) x = 0.45f;
+    Counts c = run(pol, conf, nullptr, 10);
+    CHECK(c.roi == 0 && c.detect == 0);
   }
   {
     sar::PolicyConfig cfg;
     cfg.update_every = 6;
     sar::Policy pol(cfg);
     float conf[30];
-    for (float& x : conf) x = 0.8f;
+    for (float& x : conf) x = 0.9f;
     Counts c = run(pol, conf, nullptr, 30, 2);
     CHECK(c.roi == 1);
     CHECK(c.detect >= 4 && c.detect <= 6);
@@ -141,13 +163,13 @@ static void test_policy() {
     cfg.roi_ack_timeout_s = 1.0f;
     sar::Policy pol(cfg);
     float conf[12];
-    for (float& x : conf) x = 0.8f;
+    for (float& x : conf) x = 0.9f;
     Counts c = run(pol, conf, nullptr, 12);
-    CHECK(c.roi == 2);
+    CHECK(c.roi == 2 && c.last_roi == sar::Reason::NO_ACK && c.last_level == sar::LEVEL_LIKELY);
   }
   {
     sar::Policy pol;
-    float conf[] = {0.62f, 0.62f, 0.62f, 0.9f};
+    float conf[] = {0.86f, 0.86f, 0.86f, 0.99f};
     float size[] = {1.0f, 1.0f, 1.0f, 2.2f};
     Counts c = run(pol, conf, size, 4, 1);
     CHECK(c.roi == 2 && c.last_roi == sar::Reason::BETTER_VIEW);
@@ -156,7 +178,7 @@ static void test_policy() {
     sar::PolicyConfig cfg;
     cfg.max_misses = 3;
     sar::Policy pol(cfg);
-    float conf[] = {0.8f, -1, -1, -1, -1, -1, -1};
+    float conf[] = {0.9f, -1, -1, -1, -1, -1, -1};
     Counts c = run(pol, conf, nullptr, 7, 1);
     CHECK(c.lost == 1);
   }
@@ -164,8 +186,8 @@ static void test_policy() {
     sar::PolicyConfig cfg;
     cfg.max_misses = 3;
     sar::Policy pol(cfg);
-    float conf[] = {0.45f, -1, -1, -1, -1, -1, -1};
-    Counts c = run(pol, conf, nullptr, 7);
+    float conf[] = {0.55f, 0.55f, -1, -1, -1, -1, -1, -1};
+    Counts c = run(pol, conf, nullptr, 8);
     CHECK(c.lost == 0);
   }
   {
@@ -174,7 +196,7 @@ static void test_policy() {
     cfg.max_roi_retries = 2;
     sar::Policy pol(cfg);
     float conf[30];
-    for (float& x : conf) x = 0.8f;
+    for (float& x : conf) x = 0.9f;
     Counts c = run(pol, conf, nullptr, 30);
     CHECK(c.roi == 3);
   }
@@ -183,7 +205,7 @@ static void test_policy() {
     cfg.roi_ack_timeout_s = 1.0f;
     sar::Policy pol(cfg);
     sar::Action acts[8];
-    sar::Detection d = det(0, 0, 0.8f);
+    sar::Detection d = det(0, 0, 0.9f);
     CHECK(pol.step(0.0f, &d, 1, acts, 8) == 2);
     pol.on_roi_sent(1, 3.0f);
     CHECK(pol.step(3.5f, &d, 1, acts, 8) == 0);

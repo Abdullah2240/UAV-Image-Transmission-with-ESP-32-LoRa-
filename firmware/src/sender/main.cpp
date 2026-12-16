@@ -20,7 +20,14 @@
 
 static uint8_t seq = 0;
 static uint8_t roi_id = 0;
-static uint8_t roi_quality = 30;
+// Picture modes (docs/11): JPEG quality and person height per certainty level [none, possible, likely].
+//   0 saver, 1 balanced (default), 2 detail. The link can only lower the quality (see link_quality).
+#ifndef PICTURE_MODE
+#define PICTURE_MODE 1
+#endif
+static const uint8_t MODE_Q[3][3] = {{0, 15, 30}, {0, 20, 40}, {0, 30, 40}};
+static const uint8_t MODE_PX[3][3] = {{48, 48, 48}, {48, 48, 48}, {48, 48, 96}};
+static uint8_t link_quality = 100;  // upper limit from the SNR the ground reports; 100 = no limit
 static bool hdr_known[101] = {false};  // per quality: ground already has the JPEG header
 static uint8_t pkt[PKT_MAX_PAYLOAD];
 static uint8_t tiles[ROI_MAX_TILES][PKT_MAX_TILE_DATA];
@@ -90,10 +97,11 @@ static uint8_t encode_roi(const Roi& r, uint8_t q, uint8_t* hdr, size_t* hdr_len
 }
 
 // Sends one ROI; returns true when the ground confirmed every tile.
-static bool send_roi(const Roi& r, uint8_t track) {
+static bool send_roi(const Roi& r, uint8_t track, uint8_t level) {
   static uint8_t hdr[HDR_MAX];
   size_t hdr_len = 0;
-  uint8_t q = encode_roi(r, roi_quality, hdr, &hdr_len);
+  uint8_t want = MODE_Q[PICTURE_MODE][level > 2 ? 2 : level];
+  uint8_t q = encode_roi(r, want < link_quality ? want : link_quality, hdr, &hdr_len);
   if (!q) {
     Serial.println("ROI encode failed");
     return false;
@@ -120,7 +128,7 @@ static bool send_roi(const Roi& r, uint8_t track) {
     PktAck a;
     if (!wait_ack(ack_seq, &a, track, roi_id)) continue;
     missing &= ~a.bitmap;
-    roi_quality = a.snr_db >= 5 ? 40 : a.snr_db >= 0 ? 30 : 20;  // weaker link -> fewer bytes
+    link_quality = a.snr_db >= 5 ? 100 : a.snr_db >= 0 ? 30 : 20;  // weaker link -> fewer bytes
   }
   Serial.printf("ROI %u %s, airtime so far %lu ms\n", roi_id, missing ? "INCOMPLETE" : "complete",
                 (unsigned long)airtime_ms_total);
@@ -134,7 +142,7 @@ static const sar::Track* find_track(uint8_t id) {
   return nullptr;
 }
 
-static void queue_view(const camera_fb_t* fb, uint8_t id, const Detection& d, float t);
+static void queue_view(const camera_fb_t* fb, uint8_t id, const Detection& d, float t, uint8_t level);
 static void improve_views(const camera_fb_t* fb, float t);
 static void send_due_views(float t);
 
@@ -214,7 +222,7 @@ void loop() {
     const sar::Detection& sd_ = acts[i].det;
     Detection d = {(uint16_t)sd_.frame_box[0], (uint16_t)sd_.frame_box[1], (uint16_t)sd_.frame_box[2],
                    (uint16_t)sd_.frame_box[3], sd_.conf};
-    queue_view(fb, acts[i].ids[0], d, t);
+    queue_view(fb, acts[i].ids[0], d, t, acts[i].level);
   }
 #ifdef BEST_VIEW_MS
   improve_views(fb, t);
@@ -231,6 +239,7 @@ void loop() {
         if (!tr) continue;
         p[np] = {};
         p[np].track = tr->id;
+        p[np].cls = policy.level_of(tr->id);  // class nibble = certainty level (1 possible, 2 likely)
         p[np].conf = tr->confs[tr->n_confs - 1];
         p[np].east_m = tr->x[0];
         p[np].north_m = tr->x[1];
@@ -256,6 +265,7 @@ struct ViewSlot {
   bool used;
   uint8_t id;
   Roi roi;
+  uint8_t level;
   float conf;
   uint16_t colour;
   uint8_t pose;
@@ -269,16 +279,28 @@ static ViewSlot* find_view(uint8_t id) {
   return nullptr;
 }
 
-static void queue_view(const camera_fb_t* fb, uint8_t id, const Detection& d, float t) {
-  if (find_view(id)) return;  // already watching this person
+static void queue_view(const camera_fb_t* fb, uint8_t id, const Detection& d, float t, uint8_t level) {
+  if (ViewSlot* w = find_view(id)) {  // already watching this person
+    if (level > w->level) {           // became likely while still choosing: send one better picture instead
+      Roi up = {};
+      if (roi_extract(fb, d, &up, MODE_PX[PICTURE_MODE][level])) {
+        roi_free(&w->roi);
+        w->roi = up;
+        w->conf = d.conf;
+      }
+      w->level = level;
+    }
+    return;
+  }
   ViewSlot* v = nullptr;
   for (auto& s : views)
     if (!s.used) {
       v = &s;
       break;
     }
-  if (!v || !roi_extract(fb, d, &v->roi)) return;
+  if (!v || !roi_extract(fb, d, &v->roi, MODE_PX[PICTURE_MODE][level])) return;
   v->used = true;
+  v->level = level;
   v->id = id;
   v->conf = d.conf;
   v->colour = vision::dominant_colour(fb->buf, fb->width, fb->height, d.x, d.y, d.w, d.h);
@@ -303,7 +325,7 @@ static void improve_views(const camera_fb_t* fb, float t) {
     Detection d = {(uint16_t)sd_.frame_box[0], (uint16_t)sd_.frame_box[1], (uint16_t)sd_.frame_box[2],
                    (uint16_t)sd_.frame_box[3], sd_.conf};
     Roi better = {};
-    if (!roi_extract(fb, d, &better)) continue;
+    if (!roi_extract(fb, d, &better, MODE_PX[PICTURE_MODE][v.level])) continue;
     roi_free(&v.roi);
     v.roi = better;
     v.conf = d.conf;
@@ -320,7 +342,7 @@ static void send_due_views(float t) {
 #ifdef SEND_DESCRIBE
     send(pkt_describe(pkt, NODE_ID, seq, v.id, v.colour, v.pose), "DESCRIBE");
 #endif
-    bool complete = send_roi(v.roi, v.id);
+    bool complete = send_roi(v.roi, v.id, v.level);
     (void)t;
 #ifdef USE_STUB_DETECTOR
     // Snapshot mode: one picture per boot, then camera off + deep sleep so the sensor does not heat up.

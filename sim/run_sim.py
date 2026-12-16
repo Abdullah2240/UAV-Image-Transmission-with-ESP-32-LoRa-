@@ -33,6 +33,7 @@ N_PEOPLE = 8
 P_DETECT = 0.8
 FP_PER_FRAME = 0.03
 ROI_BYTES = 520          # person ~48 px tall, codec B3, SSIM ~0.85-0.9 (docs/03)
+ROI_BYTES_LEVEL = {1: 291, 2: 451}  # balanced mode (docs/11): possible q20, likely q40, person 48 px
 FRAME_BYTES = 15000      # full QVGA JPEG (docs/01)
 MATCH_M = 6.0
 
@@ -122,8 +123,8 @@ def frame_detections(rng, people, t, dx, dy):
     return dets, vis
 
 
-def roi_sizes():
-    return [12] + packets_for(ROI_BYTES)  # ROI_INFO + tiles
+def roi_sizes(nbytes: int = ROI_BYTES):
+    return [12] + packets_for(nbytes)  # ROI_INFO + tiles
 
 
 def run_one(method: str, dist_m: float, seed: int):
@@ -170,9 +171,10 @@ def run_one(method: str, dist_m: float, seed: int):
                         res.reports += [Report(fin, trks[i].east, trks[i].north, False) for i in a.track_ids if i in trks]
                 elif a.kind == "ROI":
                     tid = a.track_ids[0]
-                    sizes = roi_sizes()
+                    nbytes = ROI_BYTES_LEVEL.get(a.level, ROI_BYTES)
+                    sizes = roi_sizes(nbytes)
                     ok, fin, snr = radio.send(t, sizes, sf)
-                    res.pixel_bytes += ROI_BYTES
+                    res.pixel_bytes += nbytes
                     missing = [s for s, g in zip(sizes[1:], ok[1:]) if not g]
                     if missing:  # one selective-repeat round after the ACK bitmap
                         ok2, fin, snr = radio.send(fin, missing, sf)

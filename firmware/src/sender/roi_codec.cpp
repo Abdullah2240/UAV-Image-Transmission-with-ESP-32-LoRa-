@@ -18,10 +18,10 @@ static inline void pack(uint8_t* p, uint32_t r, uint32_t g, uint32_t b) {
   p[1] = v & 0xFF;
 }
 
-bool roi_extract(const camera_fb_t* fb, const Detection& det, Roi* out) {
+bool roi_extract(const camera_fb_t* fb, const Detection& det, Roi* out, int person_px) {
   if (fb->format != PIXFORMAT_RGB565 || det.w == 0 || det.h == 0) return false;
   if (det.x + det.w > fb->width || det.y + det.h > fb->height) return false;
-  float s = (float)ROI_PERSON_PX / det.h;
+  float s = (float)person_px / det.h;
   if (s > 1.0f) s = 1.0f;  // never upscale
   uint16_t sw = (uint16_t)(det.w * s + 0.5f), sh = (uint16_t)(det.h * s + 0.5f);
   if (sw == 0) sw = 1;

@@ -52,11 +52,16 @@ float sf_floor_db(int sf);
 // Fastest spreading factor whose demodulation floor is at least margin_db below the measured SNR.
 int choose_sf(float snr_db, float margin_db = 3.0f);
 
+// Certainty levels (docs/11). A level is never lowered. Thresholds are placeholders until calibrated on the
+// camera model's own scores.
+enum Level : uint8_t { LEVEL_NONE = 0, LEVEL_POSSIBLE = 1, LEVEL_LIKELY = 2 };
+
 struct PolicyConfig {
-  float t_high = 0.6f;
-  float t_low = 0.4f;
-  int k_hits = 3;
-  int n_window = 5;
+  float possible_mean = 0.5f;  // POSSIBLE: mean confidence over the last possible_frames+ frames
+  int possible_frames = 3;
+  float likely_mean = 0.65f;   // LIKELY: mean over likely_frames frames, or one frame >= likely_single
+  int likely_frames = 5;
+  float likely_single = 0.85f;
   int update_every = 6;
   float roi_ack_timeout_s = 1.5f;
   int max_roi_retries = 3;  // NO_ACK resends per person before giving up on pixels
@@ -67,7 +72,7 @@ struct PolicyConfig {
 };
 
 enum class ActionKind : uint8_t { DETECT, ROI, LOST };
-enum class Reason : uint8_t { NONE, NEW, NO_ACK, BETTER_VIEW };
+enum class Reason : uint8_t { NONE, NEW, NO_ACK, BETTER_VIEW, UPGRADE };
 
 struct Action {
   ActionKind kind;
@@ -75,6 +80,7 @@ struct Action {
   uint8_t n_ids;
   uint8_t ids[MAX_TRACKS];
   Detection det;  // ROI: the view to crop
+  uint8_t level;  // ROI: LEVEL_POSSIBLE or LEVEL_LIKELY (picks the picture quality)
 };
 
 class Policy {
@@ -86,17 +92,19 @@ class Policy {
   void on_roi_sent(uint8_t track_id, float t_done);
   void on_roi_acked(uint8_t track_id);
   bool roi_pending(uint8_t track_id) const;
+  uint8_t level_of(uint8_t track_id) const;  // highest level reached by this track (LEVEL_NONE if unknown)
+  uint8_t level(const Track& tr) const;     // level the track's confidences support now
   const Tracker& tracker() const { return tracker_; }
 
  private:
   struct State {
     uint8_t id;
-    bool used, confirmed, roi_acked, roi_sent;
+    bool used, roi_acked, roi_sent;
+    uint8_t level;
     int since_update, retries;
     float roi_sent_t, sent_conf, sent_size;
   };
   State* state(uint8_t id, bool create);
-  bool confirms(const Track& tr) const;
   void mark_roi(const Track& tr, State& st, float t);
   PolicyConfig cfg_;
   Tracker tracker_;

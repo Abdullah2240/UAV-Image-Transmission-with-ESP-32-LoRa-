@@ -1,5 +1,5 @@
 // ROI extraction and stripped-header JPEG tile coding (codec B3, docs/03).
-// The ROI is scaled so the person is ROI_PERSON_PX tall, then padded to whole 32x32 tiles.
+// The ROI is scaled so the person is person_px tall (default ROI_PERSON_PX), then filled to whole 32x32 tiles.
 // Every tile is JPEG-encoded alone; its header (identical for every 32x32 tile at one quality) is
 // sent once in HDR packets and removed from the tiles.
 #pragma once
@@ -19,7 +19,7 @@ struct Roi {
 };
 
 // Crops det from fb, scales and pads it. Caller frees out->px with roi_free(). Returns false on bad input/no memory.
-bool roi_extract(const camera_fb_t* fb, const Detection& det, Roi* out);
+bool roi_extract(const camera_fb_t* fb, const Detection& det, Roi* out, int person_px = ROI_PERSON_PX);
 void roi_free(Roi* roi);
 
 inline int roi_tiles(const Roi& r) { return (r.w / ROI_TILE) * (r.h / ROI_TILE); }
