@@ -1,0 +1,11 @@
+{
+  "people_tested": 400,
+  "48px": {
+    "recall": 0.1,
+    "median_bytes": 503
+  },
+  "96px": {
+    "recall": 0.325,
+    "median_bytes": 1456
+  }
+}
