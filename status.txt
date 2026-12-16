@@ -1,5 +1,5 @@
-updated: 2026-12-16 13:32:44   host: ubuntu
-state: starting
+updated: 2026-12-16 14:18:57   host: ubuntu
+state: stopped: setup failed: send a photo of the text above
 rounds done: 0 / 100
-gpu (use, memory, temp): 0 %, 272 MiB, 35
-free disk: 210G
+gpu (use, memory, temp): 0 %, 237 MiB, 33
+free disk: 209G
