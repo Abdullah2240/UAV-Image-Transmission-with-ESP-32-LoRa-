@@ -225,3 +225,21 @@ def test_drone_restart_does_not_hide_new_pictures(tmp_path):
     b = st.finish_roi()
     assert a != b and a.exists() and b.exists()
     assert np.abs(np.asarray(Image.open(b)).astype(int) - np.asarray(second).astype(int)).mean() < 12
+
+
+def test_gallery_shows_certainty_level_and_headers_are_shared(tmp_path):
+    import demo
+
+    shared = tmp_path / "headers"
+    st = demo.DemoStation(tmp_path / "run1", header_dir=shared)
+    st.handle(P.Detect(node=1, seq=0, ack_req=False, t_s=1.0, people=[
+        P.Person(track=3, cls=1, conf=0.6, east_m=0, north_m=0, vx=0, vy=0, w_m=0.5, h_m=1.75)]), -60.0, 9.0)
+    for p in _roi_packets(_test_image()):
+        st.handle(p, -60.0, 9.0)
+    assert "possible person" in (tmp_path / "run1" / "gallery.html").read_text(encoding="utf8")
+    # a relaunched ground station decodes new pictures with the headers the drone sent earlier
+    st2 = demo.DemoStation(tmp_path / "run2", header_dir=shared)
+    for p in _roi_packets(_test_image(), roi=8):
+        if not isinstance(p, P.Hdr):
+            st2.handle(p, -60.0, 9.0)
+    assert st2.info["rois"] and not st2.info["rois"][0]["missing"]

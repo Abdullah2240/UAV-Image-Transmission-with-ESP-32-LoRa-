@@ -120,7 +120,9 @@ main{{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap
 .meta{{padding:10px 12px;display:grid;gap:2px}}.t{{font-weight:650}}.m{{color:var(--mut);font-size:13px}}
 .ok{{color:var(--ok)}}.warn{{color:var(--warn)}}.swatch{{display:inline-block;width:11px;height:11px;border-radius:3px;
 vertical-align:-1px;margin-right:5px;border:1px solid var(--line)}}
-.empty{{padding:60px 28px;color:var(--mut)}}</style></head><body>
+.empty{{padding:60px 28px;color:var(--mut)}}
+.lvl{{font-size:12px;font-weight:600;padding:1px 7px;border-radius:999px;margin-left:6px;vertical-align:1px}}
+.possible{{color:var(--warn);border:1px solid var(--warn)}}.likely{{color:var(--ok);border:1px solid var(--ok)}}</style></head><body>
 <header><h1>Search &amp; rescue over LoRa: pictures received</h1>
 <span class="stat">pictures <b>{n}</b></span><span class="stat">people detected <b>{people}</b></span>
 <span class="stat">last signal <b>{signal}</b></span><span class="stat">updated <b>{now}</b></span></header>
@@ -138,8 +140,10 @@ def write_gallery(out: Path, st: G.GroundStation, info: dict) -> Path:
                      else f'<span class="warn">trained model: probably not a person ({c["ground_conf"]:.0%})</span>')
         state = ('<span class="ok">complete</span>' if not c["missing"]
                  else f'<span class="warn">{len(c["missing"])} piece(s) lost</span>')
+        badge = {1: '<span class="lvl possible">possible person</span>',
+                 2: '<span class="lvl likely">likely person</span>'}.get(c.get("level", 0), "")
         cards.append(f'<div class="card"><img src="{html.escape(c["file"])}" alt="person {c["track"]}">'
-                     f'<div class="meta"><span class="t">Person {c["track"]} &middot; {c["time"]}</span>'
+                     f'<div class="meta"><span class="t">Person {c["track"]} &middot; {c["time"]} {badge}</span>'
                      f'<span class="m">{sw}{html.escape(desc) if desc else "no description"}</span>'
                      f'<span class="m">{c["w"]}&times;{c["h"]} px, {c["bytes"]} bytes, quality {c["q"]} &middot; {state}</span>'
                      + (f'<span class="m">{check}</span>' if check else "") + "</div></div>")
@@ -154,8 +158,8 @@ def write_gallery(out: Path, st: G.GroundStation, info: dict) -> Path:
 class DemoStation(G.GroundStation):
     """Ground station that also keeps what the gallery needs."""
 
-    def __init__(self, out: Path, verifier=None):
-        super().__init__(out, verifier)
+    def __init__(self, out: Path, verifier=None, header_dir: Path | None = None):
+        super().__init__(out, verifier, header_dir=header_dir)
         self.info = {"rois": [], "tracks": set(), "signal": "-"}
         self._bytes: dict[tuple, int] = {}
         self._rgb: dict[int, str] = {}
@@ -189,7 +193,7 @@ class DemoStation(G.GroundStation):
             self.info["rois"].append(dict(track=r.track, file=f"{self.roi_stem(r.track, r.roi)}_x4.png", w=r.w, h=r.h, q=r.quality,
                                           bytes=self._bytes.get(key, 0), missing=list(self.last_missing),
                                           time=time.strftime("%H:%M:%S"), ground_conf=conf,
-                                          rgb=self._rgb.get(r.track)))
+                                          rgb=self._rgb.get(r.track), level=self.levels.get(r.track, 0)))
             write_gallery(self.out, self, self.info)
         return path
 
@@ -238,7 +242,7 @@ def main():
     if weights:
         say(f"Loading the trained person model for the double-check ({Path(weights).name})...")
         verifier = G.yolo_verifier(weights)
-    st = DemoStation(out, verifier)
+    st = DemoStation(out, verifier, header_dir=HERE / "out" / "headers")  # shared: a relaunch still decodes
     gallery = write_gallery(out, st, st.info)
     if not a.no_browser:
         webbrowser.open(gallery.as_uri())

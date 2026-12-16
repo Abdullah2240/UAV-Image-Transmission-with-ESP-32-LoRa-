@@ -82,15 +82,17 @@ class Acker:
 
 
 class GroundStation:
-    def __init__(self, out_dir: Path, verifier=None, fix_colour: bool = True):
+    def __init__(self, out_dir: Path, verifier=None, fix_colour: bool = True, header_dir: Path | None = None):
         """verifier: optional callable(PIL.Image) -> person confidence, run on every rebuilt ROI.
-        fix_colour: correct the camera's green cast (COLOUR_GAIN); False saves the pixels as received."""
+        fix_colour: correct the camera's green cast (COLOUR_GAIN); False saves the pixels as received.
+        header_dir: where JPEG headers are cached (default out_dir/headers); share it between runs so pictures
+        decode even when the drone sent its headers before this program started."""
         self.out = Path(out_dir)
         self.verifier = verifier
         self.fix_colour = fix_colour
         self.out.mkdir(parents=True, exist_ok=True)
-        self._hdr_dir = self.out / "headers"
-        self._hdr_dir.mkdir(exist_ok=True)
+        self._hdr_dir = Path(header_dir) if header_dir else self.out / "headers"
+        self._hdr_dir.mkdir(parents=True, exist_ok=True)
         self.headers: dict[tuple, bytes] = {}
         for f in self._hdr_dir.glob("q*_*x*_m*.bin"):  # headers survive a restart of this script
             q, size, m = f.stem.split("_")
@@ -108,6 +110,7 @@ class GroundStation:
         if not self._det.exists():
             self._det.write_text("t_s,track,class,conf,east_m,north_m,vx,vy,w_m,h_m,rssi_dbm,snr_db\n")
         self.described: dict[int, str] = {}  # track -> "red, lying down"
+        self.levels: dict[int, int] = {}  # track -> certainty level from DETECT (1 possible, 2 likely)
         self.session = 0  # +1 at every HELLO: a restarted drone reuses track and roi numbers
         self._people = self.out / "people.csv"
         if not self._people.exists():
@@ -130,6 +133,7 @@ class GroundStation:
             self.infos.clear()
             self.buffers.clear()
             self.described.clear()
+            self.levels.clear()
             self.origin = (p.lat, p.lon)
             print(f"HELLO node {p.node}: origin {p.lat:.6f},{p.lon:.6f} SF{p.sf} frame {p.frame_w}x{p.frame_h}")
         elif isinstance(p, P.Hdr):
@@ -159,9 +163,11 @@ class GroundStation:
             with open(self._det, "a", newline="") as f:
                 w = csv.writer(f)
                 for q in p.people:
+                    self.levels[q.track] = q.cls
                     w.writerow([p.t_s, q.track, q.cls, round(q.conf, 3), q.east_m, q.north_m, q.vx, q.vy, q.w_m, q.h_m,
                                 rssi, snr])
-                    print(f"DETECT t={p.t_s:.1f}s track {q.track} conf {q.conf:.2f} at E{q.east_m:+.1f} N{q.north_m:+.1f} m "
+                    lvl = {1: " POSSIBLE", 2: " LIKELY"}.get(q.cls, "")
+                    print(f"DETECT{lvl} t={p.t_s:.1f}s track {q.track} conf {q.conf:.2f} at E{q.east_m:+.1f} N{q.north_m:+.1f} m "
                           f"(rssi {rssi:.0f} dBm, snr {snr:.1f} dB)")
         elif isinstance(p, P.Describe):
             colour = P.colour_name(p.rgb)
