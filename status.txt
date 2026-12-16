@@ -1,6 +1,6 @@
-updated: 2026-12-16 15:21:08   host: ubuntu
+updated: 2026-12-16 15:22:51   host: ubuntu
 state: 1. Setup (once)
 rounds done: 0 / 100
 downloaded: heridal | afo  | prepared images 0
-gpu (use, memory, temp): 11 %, 302 MiB, 35
+gpu (use, memory, temp): 11 %, 285 MiB, 34
 free disk: 207G
