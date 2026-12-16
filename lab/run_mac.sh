@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # Whole training run on a Mac with Apple silicon (M1/M2/M3...): setup, data, training on the Apple GPU, upload.
+#   PREPARE_ONLY=1 bash lab/run_mac.sh  setup + all data, then stop before training (MACBOOK-GUIDE.md)
 #   bash lab/run_mac.sh                 full run (EPOCHS=30 by default: about 8-11 h on an M3 Pro)
 #   EPOCHS=1 NAME=smoke bash lab/run_mac.sh   one round after the data is ready, to check it works (no upload)
 #   SARD_URL="<roboflow link>" bash lab/run_mac.sh   also use SARD
@@ -13,6 +14,7 @@ EPOCHS=${EPOCHS:-30}
 BATCH=${BATCH:-16}
 WORKERS=${WORKERS:-8}   # picture-loading helpers: the M3 Pro has 11-12 cores
 NAME=${NAME:-sar_yolo11n}
+export PYTORCH_ENABLE_MPS_FALLBACK=1   # a layer the Apple GPU lacks runs on the CPU instead of stopping the run
 exec > >(tee -a "$LOG") 2>&1
 stop() { echo "STOP: $*"; exit 1; }
 echo "== start $(date)   project: $ROOT   code: $(git log --oneline -1)"
@@ -74,6 +76,12 @@ fi
 if [ ! -f detector/data/sar/summary.json ] || ! grep -q '"coco"' detector/data/sar/summary.json; then
   echo "   preparing the training set (15-30 min)"
   (cd detector && "$VPY" build_dataset.py)
+fi
+if [ "${PREPARE_ONLY:-0}" = 1 ]; then
+  echo "== DATA READY $(date). Training set (images and people per source):"
+  cat detector/data/sar/summary.json
+  echo "== stopped before training. Start it with:  bash lab/run_mac.sh"
+  exit 0
 fi
 
 echo "== 3. Training $NAME: $EPOCHS rounds, batch $BATCH, $WORKERS helpers, Apple GPU   $(date)"

@@ -4,7 +4,7 @@ Task-aware selective image transmission for flood search-and-rescue. A drone cam
 
 Start with `docs/system-architecture.html` (open in a browser) and `docs/00-index.md`.
 
-**Training the person detector (lab PC, Ubuntu + RTX GPU):** step-by-step in [`lab/README.md`](lab/README.md).
+**Training the person detector:** on a MacBook (Apple silicon), follow [`MACBOOK-GUIDE.md`](MACBOOK-GUIDE.md); on a lab PC (Ubuntu or Windows + RTX GPU), [`lab/README.md`](lab/README.md).
 
 **Demo:** double-click `demo.bat` (checks the gateway and Uno, receives over LoRa, opens a live picture gallery). Rehearse without hardware: `demo.bat --replay ground\recordings\lab_recording.txt`. Setup, script and troubleshooting: [`docs/demo-day.md`](docs/demo-day.md).
 
