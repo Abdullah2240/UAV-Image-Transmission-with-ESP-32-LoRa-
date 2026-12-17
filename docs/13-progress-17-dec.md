@@ -1,7 +1,7 @@
 # 17 Dec: where the project stands
 
-Everything below is on the `dev` branch. `main` is still the version tested on the boards. Nothing from today has run on
-the boards yet. Setup for another laptop: `docs/SETUP-ANY-LAPTOP.md`.
+Everything below is on `main`. The last version tested on the boards is the tag `board-tested-16-dec`. Nothing from
+today has run on the boards yet. Setup for another laptop: `docs/SETUP-ANY-LAPTOP.md`.
 
 ## 1. Send rules say why each picture was sent (`sim/policy.py`, `firmware/lib/sar_policy`)
 
@@ -47,7 +47,7 @@ Much better from the drone's height, worse than the quarters on people close to 
 
 ## Next, in order
 
-1. Flash `dev` on the camera (`firmware/flash.py camera`) and check DETECT POSSIBLE/LIKELY and "Sent because" in the
+1. Flash the camera from `main` (`firmware/flash.py camera`) and check DETECT POSSIBLE/LIKELY and "Sent because" in the
    gallery.
 2. Flash `sender_demo_det` once and measure the real time per frame and memory.
 3. 50+ full photos from our camera (`ai_thinker_snapshot`), boxed: the best training data for both models.

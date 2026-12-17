@@ -4,15 +4,21 @@ For Windows, Mac or Linux. About 20 minutes plus downloads.
 
 ## Which branch
 
-| Branch | What is on it |
+| Where | What is on it |
 |---|---|
-| `main` | Last version tested on the boards (11–16 Dec) |
-| **`dev`** | **Everything from 17 Dec:** send rules that say why each picture was sent, YOLO11m as the laptop check, the new one-pass box detector for the camera (optional), this guide. Not yet run on the boards |
+| **`main`** | **Everything, including 17 Dec:** send rules that say why each picture was sent, YOLO11m as the laptop check, the new one-pass box detector for the camera (optional), this guide. The 17 Dec camera firmware has not run on the boards yet |
+| tag `board-tested-16-dec` | The last version run on the boards (11–16 Dec) |
 
 ```
 git clone https://github.com/Abdullah2240/UAV-Image-Transmission-with-ESP-32-LoRa-.git CSN
 cd CSN
-git checkout dev
+```
+Already cloned: `git pull`.
+
+**If the new camera firmware misbehaves,** flash the board-tested one and come back afterwards:
+```
+git checkout board-tested-16-dec -- firmware     then flash the camera as in step 3
+git checkout main -- firmware                    back to the latest
 ```
 
 ## 1. Python environment (once)
