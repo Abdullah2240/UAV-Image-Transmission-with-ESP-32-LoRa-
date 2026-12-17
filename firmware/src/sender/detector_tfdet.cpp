@@ -8,6 +8,8 @@
 #include <Arduino.h>
 #include <esp_heap_caps.h>
 
+#include <new>
+
 #include "detector.h"
 #include "tensorflow/lite/micro/micro_interpreter.h"
 #include "tensorflow/lite/micro/micro_mutable_op_resolver.h"
@@ -16,14 +18,18 @@
 #include "vision.h"
 #include "camlog.h"  // last: routes Serial to the camera log
 
-// 0.70 gives 0.39 false boxes per picture on the test set with the offsets below (eval_det.py; 0.35 gives ~6). This model's scores
-// sit higher than the old classifier's, so the policy thresholds (sar_policy.h, 50/65/85%) need recalibrating
-// from its scores before relying on the levels.
+// 0.70 gives 0.39 false boxes per picture on the test set with the offsets below (eval_det.py; 0.35 gives ~6).
+// !!! NOT READY FOR THE DEMO: the send rules are not calibrated for this detector. DET_MIN (0.70) is above the
+// !!! policy's possible_mean (0.50) and likely_mean (0.65) (sar_policy.h PolicyConfig), so every person that passes
+// !!! gets a POSSIBLE picture and a LIKELY upgrade a frame later: the averaging rules decide nothing. Recalibrate
+// !!! PolicyConfig from this model's scores on real frames before using sender_demo_det (detector/esp/README.md).
 #define DET_MIN 0.70f
 #define DET_MARGIN 0.10f    // context around each box, per side, so the picture shows the whole person
 #define IN_W 160
 #define IN_H 120
-#define ARENA_BYTES (110 * 1024)
+#define ARENA_BYTES (110 * 1024)        // internal RAM: tried first, down to ARENA_MIN_BYTES
+#define ARENA_MIN_BYTES (80 * 1024)
+#define ARENA_PSRAM_BYTES (192 * 1024)  // fallback: PSRAM is slower but has room to spare
 #define MAX_RAW 64
 
 // Must match det_common.HEADS in detector/esp: (stride, anchor) per grid. A model may have the first two or all three.
@@ -37,6 +43,22 @@ static const float HEAD_LOGIT_OFFSET[N_HEADS] = {0.0f, 1.1f, 1.1f};
 
 static tflite::MicroInterpreter* interp = nullptr;
 static TfLiteTensor* input = nullptr;
+// The interpreter is built in place so a failed AllocateTensors can be undone and retried with another arena.
+alignas(tflite::MicroInterpreter) static uint8_t interp_mem[sizeof(tflite::MicroInterpreter)];
+
+static tflite::MicroInterpreter* build(const tflite::Model* model, const tflite::MicroOpResolver& ops, uint8_t* arena,
+                                       size_t bytes, const char* where) {
+  auto* it = new (interp_mem) tflite::MicroInterpreter(model, ops, arena, bytes);
+  if (it->AllocateTensors() == kTfLiteOk) {
+    Serial.printf("person detector: arena %u bytes in %s, %u used\n", (unsigned)bytes, where,
+                  (unsigned)it->arena_used_bytes());
+    return it;
+  }
+  Serial.printf("person detector: AllocateTensors failed with %u bytes in %s\n", (unsigned)bytes, where);
+  it->~MicroInterpreter();
+  heap_caps_free(arena);
+  return nullptr;
+}
 
 static bool model_begin() {
   const tflite::Model* model = tflite::GetModel(g_person_det_model_data);
@@ -45,34 +67,29 @@ static bool model_begin() {
                   TFLITE_SCHEMA_VERSION);
     return false;
   }
-  size_t arena_bytes = ARENA_BYTES;
-  uint8_t* arena = nullptr;
-  for (size_t want = ARENA_BYTES; !arena && want >= 80 * 1024; want -= 8 * 1024) {
-    arena = (uint8_t*)heap_caps_malloc(want, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
-    if (arena) arena_bytes = want;
-  }
-  const char* where = "internal";
-  if (!arena) {
-    arena = (uint8_t*)heap_caps_malloc(ARENA_BYTES, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-    arena_bytes = ARENA_BYTES;
-    where = "PSRAM (slower)";
-  }
-  Serial.printf("person detector: arena %u bytes in %s\n", (unsigned)arena_bytes, arena ? where : "nowhere");
-  if (!arena) return false;
   static tflite::MicroMutableOpResolver<3> ops;  // the model uses only these (train_det.py checks)
   ops.AddConv2D();
   ops.AddDepthwiseConv2D();
   ops.AddReshape();
-  static tflite::MicroInterpreter it(model, ops, arena, arena_bytes);
-  if (it.AllocateTensors() != kTfLiteOk) {
-    Serial.println("person detector: AllocateTensors failed (arena too small, or the model is not accepted)");
-    return false;
+  // Internal RAM first (fast): the largest block from ARENA_BYTES down to ARENA_MIN_BYTES. The arena estimate
+  // (~77 KB) is rough, so if the model does not fit there, free it and retry in PSRAM instead of giving up.
+  tflite::MicroInterpreter* it = nullptr;
+  for (size_t want = ARENA_BYTES; want >= ARENA_MIN_BYTES; want -= 8 * 1024) {
+    uint8_t* arena = (uint8_t*)heap_caps_malloc(want, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+    if (!arena) continue;
+    it = build(model, ops, arena, want, "internal RAM");
+    break;  // one try in internal RAM: a smaller block would not fit either
   }
-  interp = &it;
-  input = it.input(0);
-  Serial.printf("person detector: arena used %u of %u bytes, %u outputs\n", (unsigned)it.arena_used_bytes(),
-                (unsigned)arena_bytes, (unsigned)it.outputs_size());
-  return it.outputs_size() >= 2 && it.outputs_size() <= N_HEADS;
+  if (!it) {
+    uint8_t* arena = (uint8_t*)heap_caps_malloc(ARENA_PSRAM_BYTES, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (arena) it = build(model, ops, arena, ARENA_PSRAM_BYTES, "PSRAM (slower)");
+  }
+  if (!it) return false;
+  interp = it;
+  input = it->input(0);
+  Serial.printf("person detector: %u outputs\n", (unsigned)it->outputs_size());
+  Serial.println("person detector: WARNING send rules not calibrated for this model (detector/esp/README.md)");
+  return it->outputs_size() >= 2 && it->outputs_size() <= N_HEADS;
 }
 
 // Frame (RGB565 big-endian) -> 160x120 camera grey, each pixel the mean of its block, as int8 (grey - 128).
@@ -119,6 +136,7 @@ int detect_people(const camera_fb_t* fb, Detection* out, int max_out) {
                              HEAD_LOGIT_OFFSET[h]};
     n = vision::decode_grid(o->data.int8, head, DET_MIN, sx, sy, fb->width, fb->height, raw, n, MAX_RAW);
   }
+  int cells = n;
   n = vision::merge_boxes(raw, n, 0.4f);
   int m = 0;
   for (int i = 0; i < n && m < max_out; i++) {
@@ -130,7 +148,7 @@ int detect_people(const camera_fb_t* fb, Detection* out, int max_out) {
     out[m++] = {(uint16_t)x0, (uint16_t)y0, (uint16_t)(x1 - x0), (uint16_t)(y1 - y0), b.conf};
     Serial.printf("box %d (%d,%d %dx%d): person %.2f\n", m - 1, x0, y0, x1 - x0, y1 - y0, b.conf);
   }
-  Serial.printf("detector: %d raw cells -> %d people in %lu ms\n", n, m, (unsigned long)(millis() - t0));
+  Serial.printf("detector: %d cells -> %d people in %lu ms\n", cells, m, (unsigned long)(millis() - t0));
   return m;
 }
 #endif

@@ -271,9 +271,40 @@ static void test_vision() {
     CHECK(k == 1);
     if (k == 1) CHECK(out[0].x == 16 && out[0].y == 16 && out[0].w == 64 && out[0].h == 64 && fabsf(out[0].conf - 0.9526f) < 0.01f);
     CHECK(vision::decode_grid(g, head, 0.96f, 4.0f, 4.0f, 640, 480, out, 0, 4) == 0);
-    CHECK(vision::decode_grid(g, head, 0.35f, 4.0f, 4.0f, 640, 480, out, 4, 4) == 4);  // full: nothing added
+    for (int i = 0; i < 4; i++) out[i] = {0, 0, 8, 8, 0.4f + 0.01f * i};  // full of weaker boxes
+    CHECK(vision::decode_grid(g, head, 0.35f, 4.0f, 4.0f, 640, 480, out, 4, 4) == 4);
+    CHECK(out[0].conf > 0.9f && out[0].w == 64 && out[1].conf == 0.41f);  // the weakest (0.40) was replaced
     vision::GridHead raised = {2, 2, 8, 16.0f, 0.1f, 0, 6.0f};  // offset: logit -5 + 6 = 1 -> 0.73
     CHECK(vision::decode_grid(g, raised, 0.35f, 4.0f, 4.0f, 640, 480, out, 0, 4) == 4);
+  }
+
+  {  // one grid firing on more than 64 cells (glare, a close body) must not crowd out another grid's sure person
+    static int8_t s8[15 * 20 * 5];
+    for (int i = 0; i < 15 * 20; i++) {
+      int8_t* v = s8 + i * 5;
+      v[0] = 10;  // logit 1 -> 0.73, above the cutoff in all 300 cells
+      v[1] = v[2] = v[3] = v[4] = 0;
+    }
+    int8_t s16[2 * 2 * 5] = {0};
+    for (int i = 0; i < 4; i++) s16[i * 5] = -50;
+    s16[3 * 5] = 40;  // cell (1,1): logit 4 -> 0.98
+    vision::GridHead h8 = {20, 15, 8, 16.0f, 0.1f, 0}, h16 = {2, 2, 16, 48.0f, 0.1f, 0};
+    vision::Box raw[64];
+    int k = vision::decode_grid(s8, h8, 0.35f, 4.0f, 4.0f, 640, 480, raw, 0, 64);
+    CHECK(k == 64);
+    k = vision::decode_grid(s16, h16, 0.35f, 4.0f, 4.0f, 640, 480, raw, k, 64);
+    CHECK(k == 64);
+    int strong = 0;
+    for (int i = 0; i < k; i++)
+      if (raw[i].conf > 0.97f && raw[i].w == 192 && raw[i].h == 192) strong++;
+    CHECK(strong == 1);
+    // and the other order: the sure box first, then the flood of weaker cells
+    k = vision::decode_grid(s16, h16, 0.35f, 4.0f, 4.0f, 640, 480, raw, 0, 64);
+    k = vision::decode_grid(s8, h8, 0.35f, 4.0f, 4.0f, 640, 480, raw, k, 64);
+    strong = 0;
+    for (int i = 0; i < k; i++)
+      if (raw[i].conf > 0.97f) strong++;
+    CHECK(k == 64 && strong == 1);
   }
 
   static uint8_t img[160 * 120 * 2];

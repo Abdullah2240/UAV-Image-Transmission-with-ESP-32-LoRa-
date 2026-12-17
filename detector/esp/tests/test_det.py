@@ -118,3 +118,19 @@ def test_trained_model_grids():
     interp = C.load_interpreter(MODEL.read_bytes())
     heads = T.tflite_heads(interp, np.full((D.IN_H, D.IN_W), 128, np.uint8))
     assert [h.shape[:2] for h in heads] == D.head_shapes()[:len(heads)] and len(heads) >= 2
+
+
+def test_stop_time_already_past_means_tomorrow():
+    import datetime as dt
+    now = dt.datetime(2026, 12, 17, 22, 0)
+    assert T.stop_time("06:00", now) == dt.datetime(2026, 12, 18, 6, 0)
+    assert T.stop_time("23:30", now) == dt.datetime(2026, 12, 17, 23, 30)
+    assert T.stop_time("22:00", now) == dt.datetime(2026, 12, 18, 22, 0)
+
+
+def test_two_grid_targets_give_big_people_to_the_last_grid():
+    big = np.array([[40, 5, 120, 115]], np.float32)  # 110 px tall: the stride-32 grid's, in a 3-grid model
+    t3 = D.make_targets(big)
+    t2 = D.make_targets(big, 2)
+    assert len(t3) == 3 and t3[1][..., 0].sum() == 0 and t3[2][..., 0].sum() == 1
+    assert len(t2) == 2 and t2[1][..., 0].sum() == 1

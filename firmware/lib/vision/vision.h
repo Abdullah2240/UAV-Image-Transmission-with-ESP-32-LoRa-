@@ -34,7 +34,9 @@ struct GridHead {
 };
 
 // Appends to boxes[n..] every cell whose person probability is >= thr, as a box in frame px: model-input px times
-// sx, sy, clipped to frame_w x frame_h. Returns the new count (at most max_out). Run merge_boxes afterwards.
+// sx, sy, clipped to frame_w x frame_h. Returns the new count (at most max_out). When boxes[] is full, a new box
+// replaces the weakest one if it scores higher, so across several calls (one per grid) the strongest max_out
+// survive whatever order the grids come in. Run merge_boxes afterwards.
 int decode_grid(const int8_t* out, const GridHead& head, float thr, float sx, float sy, int frame_w, int frame_h,
                 Box* boxes, int n, int max_out);
 
