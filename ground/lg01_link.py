@@ -68,3 +68,24 @@ def lines(c: paramiko.SSHClient, reset: bool = True):
         while b"\n" in buf:
             line, buf = buf.split(b"\n", 1)
             yield line.decode(errors="replace").rstrip("\r") + "\n"
+
+
+def main():
+    """python ground/lg01_link.py flash firmware/.pio/build/lg01_receiver/firmware.hex   |   python ground/lg01_link.py listen"""
+    import getpass
+    import os
+    import sys
+    if len(sys.argv) < 2 or sys.argv[1] not in ("flash", "listen") or (sys.argv[1] == "flash" and len(sys.argv) < 3):
+        sys.exit(main.__doc__)
+    host = os.environ.get("LG01_HOST", "10.130.1.1")
+    pw = os.environ.get("LG01_PASSWORD") or getpass.getpass(f"gateway password for root@{host}: ")
+    c = connect(host, password=pw)
+    if sys.argv[1] == "flash":
+        print(flash(c, sys.argv[2]) or "no answer from run-avrdude: check the hex and the gateway's Sensor page")
+    else:
+        for line in lines(c):
+            print(line, end="")
+
+
+if __name__ == "__main__":
+    main()

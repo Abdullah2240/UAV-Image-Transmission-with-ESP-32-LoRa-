@@ -27,6 +27,8 @@ ESP32-CAM (AI-Thinker), Arduino Uno + Dragino LoRa Shield v1.4, Dragino LG01-P g
 
 ## Quick start
 
+**New laptop or the demo?** Follow [docs/SETUP-ANY-LAPTOP.md](docs/SETUP-ANY-LAPTOP.md) (Windows, Mac, Linux: install, flash, run). Latest progress: [docs/13-progress-17-dec.md](docs/13-progress-17-dec.md).
+
 ```
 python -m venv sim/.venv
 sim/.venv/Scripts/pip install -r requirements.txt

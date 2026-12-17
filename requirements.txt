@@ -7,6 +7,8 @@ matplotlib==3.11.2
 PyWavelets==1.10.0
 opencv-python-headless==5.1.0.95
 pyserial==3.5
+# Gateway over its LAN cable (ground/lg01_link.py): the gateway only speaks old SSH, newer paramiko refuses it
+paramiko==3.4.1
 pytest==9.2.0
 pypdf==7.2.0
 # YOLO (CPU build of torch: pip install torch torchvision --index-url https://download.pytorch.org/whl/cpu)

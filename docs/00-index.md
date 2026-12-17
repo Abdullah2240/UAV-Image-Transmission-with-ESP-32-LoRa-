@@ -43,3 +43,5 @@ As of 2026-12-03. Start here.
 | `ground/` | PC ground station: rebuilds ROI images, logs detections, optional YOLO second opinion on each image (tested) |
 | `detector/` | YOLO fine-tuning: dataset tiling (tested), training + ONNX export scripts |
 | `firmware/lib/sar_policy` | The tracker + send-once policy in C++ for the ESP32, tested on the PC against the same scenarios as the Python version |
+
+**Setup on any laptop:** [SETUP-ANY-LAPTOP.md](SETUP-ANY-LAPTOP.md). **17 Dec progress:** [13-progress-17-dec.md](13-progress-17-dec.md).
