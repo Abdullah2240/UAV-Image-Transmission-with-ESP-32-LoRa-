@@ -75,6 +75,7 @@ int decode_grid(const int8_t* out, const GridHead& hd, float thr, float sx, floa
       const int8_t* v = out + (gy * hd.gw + gx) * 5;
       float q[5];
       for (int k = 0; k < 5; k++) q[k] = (v[k] - hd.zero_point) * hd.scale;
+      q[0] += hd.logit_offset;
       if (q[0] < logit_thr) continue;
       float lw = q[3] < -4 ? -4 : (q[3] > 4 ? 4 : q[3]), lh = q[4] < -4 ? -4 : (q[4] > 4 ? 4 : q[4]);
       float cx = (gx + sigmoidf(q[1])) * hd.stride, cy = (gy + sigmoidf(q[2])) * hd.stride;

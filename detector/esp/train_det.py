@@ -4,8 +4,9 @@
     python detector/esp/train_det.py --cache ... --epochs 1 --steps 30      # quick trial
 
 Replaces the four quarters + 96x96 person/not-person checks (detector_tflm.cpp). Input: the VGA frame shrunk to
-160x120 grey, int8 (grey - 128; scale 1/127.5, zero point -1, as the classifier). Two output grids, both raw int8:
-stride 8 (20x15) for people up to ~40 px tall in the input, stride 16 (10x8) for bigger, closer people. Per cell:
+160x120 grey, int8 (grey - 128; scale 1/127.5, zero point -1, as the classifier). Three output grids, all raw int8:
+stride 8 (20x15) for people up to ~48 px tall in the input, stride 16 (10x8) for 32-96 px, stride 32 (5x4, after two
+more blocks, so it sees a whole close person) for 80 px and up; the bands overlap (det_common.HEADS). Per cell:
 objectness logit, x and y offset logits inside the cell, log width and log height over the head's anchor. The
 firmware applies the sigmoid and exp (vision::decode_grid). Only CONV_2D and DEPTHWISE_CONV_2D: no new op for the
 firmware to register.
@@ -29,8 +30,8 @@ from esp_common import arena_estimate, input_quant, op_names, to_float_input
 ROOT = Path(__file__).resolve().parents[1]
 WIDTH = 1.5
 # (depthwise stride, pointwise filters at width 1); the stride-8 head reads after block 6, the stride-16 head at the end
-BLOCKS = [(2, 16), (1, 24), (2, 32), (1, 32), (1, 48), (2, 64), (1, 64), (1, 96), (1, 96)]
-S8_AFTER = 4  # index of the last block at stride 8
+BLOCKS = [(2, 16), (1, 24), (2, 32), (1, 32), (1, 48), (2, 64), (1, 64), (1, 96), (1, 96), (2, 96), (1, 96)]
+HEAD_AFTER = {4: "s8", 8: "s16", 10: "s32"}  # block index -> head reading its output
 
 
 def ch(n):
@@ -49,8 +50,8 @@ def build_model(keras):
     for i, (s, f) in enumerate(BLOCKS):
         x = bn_relu(L.DepthwiseConv2D(3, strides=s, padding="same", use_bias=False, name=f"dw{i}")(x), f"dw{i}")
         x = bn_relu(L.Conv2D(ch(f), 1, use_bias=False, name=f"pw{i}")(x), f"pw{i}")
-        if i == S8_AFTER or i == len(BLOCKS) - 1:
-            name = "s8" if i == S8_AFTER else "s16"
+        if i in HEAD_AFTER:
+            name = HEAD_AFTER[i]
             h = bn_relu(L.DepthwiseConv2D(3, padding="same", use_bias=False, name=name + "_dw")(x), name + "_dw")
             heads.append(L.Conv2D(5, 1, name=name)(h))
     return keras.Model(inp, heads)
@@ -76,13 +77,22 @@ def old_classifier_macs(keras):
 
 # ---------------------------------------------------------------- data
 
-def augment(img, boxes, rng):
-    """192x144 grey letterboxed picture -> 160x120 input with random zoom, shift, flip, blur, light; boxes follow."""
+def augment(img, boxes, rng, closeup=0.0):
+    """192x144 grey letterboxed picture -> 160x120 input with random zoom, shift, flip, blur, light; boxes follow.
+
+    closeup: chance of zooming onto one person (at least 16 px tall in the source) so they fill 40-100% of the
+    frame height, like someone right in front of the camera."""
     H, W = img.shape
     base = min(D.IN_W / W, D.IN_H / H)
     k = base * float(np.exp(rng.uniform(np.log(0.55), np.log(1.8))))
     cx, cy = W / 2 + rng.uniform(-0.35, 0.35) * W, H / 2 + rng.uniform(-0.35, 0.35) * H
-    if k * W <= D.IN_W:  # zoomed out: keep the picture inside the frame
+    tall = np.nonzero(boxes[:, 3] - boxes[:, 1] >= 16)[0] if len(boxes) else []
+    if len(tall) and rng.random() < closeup:
+        x0, y0, x1, y1 = boxes[rng.choice(tall)]
+        k = rng.uniform(0.4, 1.0) * D.IN_H / (y1 - y0)
+        cx = (x0 + x1) / 2 + rng.uniform(-0.3, 0.3) * D.IN_W / k
+        cy = (y0 + y1) / 2 + rng.uniform(-0.2, 0.2) * D.IN_H / k
+    elif k * W <= D.IN_W:  # zoomed out: keep the picture inside the frame
         cx = W / 2 + rng.uniform(-1, 1) * (D.IN_W / k - W) / 2
         cy = H / 2 + rng.uniform(-1, 1) * max(0.0, D.IN_H / k - H) / 2
     flip = rng.random() < 0.5
@@ -121,15 +131,16 @@ def augment(img, boxes, rng):
 class Batches:
     """Balanced batches: half from the water pictures (AFO), half from everyday photos (COCO), built in threads."""
 
-    def __init__(self, cache, batch, steps, seed, workers=5):
+    def __init__(self, cache, batch, steps, seed, workers=5, closeup=0.5):
         self.x, self.n, self.src = cache["x"], cache["n"], cache["src"]
         self.off = np.concatenate([[0], np.cumsum(self.n)])
         self.boxes = cache["boxes"]
         self.by_src = [np.nonzero(self.src == s)[0] for s in (0, 1)]
-        self.batch, self.steps, self.seed, self.workers = batch, steps, seed, workers
+        self.batch, self.steps, self.seed, self.workers, self.closeup = batch, steps, seed, workers, closeup
 
     def _one(self, i, rng):
-        img, b = augment(self.x[i], self.boxes[self.off[i]:self.off[i + 1]], rng)
+        img, b = augment(self.x[i], self.boxes[self.off[i]:self.off[i + 1]], rng,
+                         self.closeup if self.src[i] == 1 else 0.0)  # close-ups from everyday photos only
         return to_float_input(img)[..., None], D.make_targets(b)
 
     def epoch(self, ep):
@@ -147,7 +158,7 @@ class Batches:
                     todo.pop()
                 idx = np.concatenate([rng.choice(s, self.batch // 2) for s in self.by_src])
                 items = [self._one(i, rng) for i in idx]
-                q.put((np.stack([a for a, _ in items]), [np.stack([t[h] for _, t in items]) for h in range(2)]))
+                q.put((np.stack([a for a, _ in items]), [np.stack([t[h] for _, t in items]) for h in range(len(D.HEADS))]))
 
         ts = [threading.Thread(target=work, args=(w,), daemon=True) for w in range(self.workers)]
         for t in ts:
@@ -194,7 +205,7 @@ def convert(tf, model, frames):
     return conv.convert()
 
 
-C_TEMPLATE = """// Person detector for the camera (160x120 grey int8 in; two raw int8 grids out: stride 8 and stride 16, five
+C_TEMPLATE = """// Person detector for the camera (160x120 grey int8 in; raw int8 grids out: stride 8, 16 (and 32), five
 // values per cell), trained by detector/esp/train_det.py. Built only with USE_TFDET.
 #ifdef USE_TFDET
 
@@ -214,7 +225,7 @@ def write_c_array(data):
 
 
 def tflite_heads(interp, frame_u8):
-    """Runs the int8 model like the firmware: returns the two grids dequantized, stride 8 first."""
+    """Runs the int8 model like the firmware: returns the grids dequantized, finest (stride 8) first."""
     inp = interp.get_input_details()[0]
     interp.set_tensor(inp["index"], (frame_u8.astype(np.int16) - 128).astype(np.int8)[None, ..., None])
     interp.invoke()
@@ -234,18 +245,31 @@ def main():
     ap.add_argument("--batch", type=int, default=64)
     ap.add_argument("--lr", type=float, default=3e-3)
     ap.add_argument("--threads", type=int, default=6)
+    ap.add_argument("--workers", type=int, default=5, help="threads building batches")
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--stop-at", default="", help="HH:MM: stop training then (local time) and export what there is")
     ap.add_argument("--init", default="", help="model.keras to continue training from")
+    ap.add_argument("--warm", default="", help="model.keras to copy matching layers from into a fresh model")
+    ap.add_argument("--closeup", type=float, default=0.5, help="share of everyday photos zoomed onto one person")
+    ap.add_argument("--min-battery", type=int, default=0, help="stop when on battery, or charging below this %%")
     ap.add_argument("--describe", action="store_true", help="print size and speed estimate, then stop")
     a = ap.parse_args()
 
     import tensorflow as tf
     import keras
     tf.config.threading.set_intra_op_parallelism_threads(a.threads)
-    tf.config.threading.set_inter_op_parallelism_threads(2)
+    tf.config.threading.set_inter_op_parallelism_threads(1)
     keras.utils.set_random_seed(a.seed)
     model = keras.models.load_model(a.init, compile=False) if a.init else build_model(keras)
+    if a.warm:
+        old = {layer.name: layer for layer in keras.models.load_model(a.warm, compile=False).layers}
+        n = 0
+        for layer in model.layers:
+            src = old.get(layer.name)
+            if src is not None and [w.shape for w in src.get_weights()] == [w.shape for w in layer.get_weights()]:
+                layer.set_weights(src.get_weights())
+                n += 1
+        print(f"warm start: {n} of {len(model.layers)} layers copied from {a.warm}")
     m_new, m_old = macs(model, keras), old_classifier_macs(keras)
     print(f"params {model.count_params():,}  MACs {m_new / 1e6:.2f} M per frame; old classifier {m_old / 1e6:.2f} M per "
           f"check -> estimated {103 * m_new / m_old:.0f} ms per frame on the board (old: 103 ms per check, 5-7 checks)")
@@ -255,20 +279,32 @@ def main():
         print(f"int8 flatbuffer {len(tfl):,} B, arena estimate {arena_estimate(tfl):,} B, ops {op_names(tfl)}")
         return
 
-    batches = Batches(train, a.batch, a.steps, a.seed)
+    batches = Batches(train, a.batch, a.steps, a.seed, workers=a.workers, closeup=a.closeup)
     sched = keras.optimizers.schedules.CosineDecay(a.lr, max(1, a.epochs * a.steps), alpha=0.05)  # --epochs 0: export only
     opt = keras.optimizers.Adam(sched)
     loss = make_loss(tf)
 
     @tf.function
-    def step(x, t8, t16):
+    def step(x, targets):
         with tf.GradientTape() as tape:
-            p8, p16 = model(x, training=True)
-            l8, l16 = loss(t8, p8), loss(t16, p16)
-            total = l8 + l16
+            preds = model(x, training=True)
+            losses = [loss(t, p) for t, p in zip(targets, preds)]
+            total = tf.add_n(losses)
         g = tape.gradient(total, model.trainable_variables)
         opt.apply_gradients(zip(g, model.trainable_variables))
-        return l8, l16
+        return losses
+
+    def power_ok():
+        if not a.min_battery:
+            return True
+        import re
+        import subprocess
+        out = subprocess.run(["pmset", "-g", "batt"], capture_output=True, text=True).stdout
+        pct = int(re.search(r"(\d+)%", out).group(1)) if re.search(r"(\d+)%", out) else 100
+        if "AC Power" not in out or pct <= a.min_battery:
+            print(f"stopping: power ({pct}%, {'AC' if 'AC Power' in out else 'battery'})", flush=True)
+            return False
+        return True
 
     t0 = time.time()
     stop = None
@@ -282,11 +318,12 @@ def main():
         if stop and time.time() + (time.time() - t0) / max(ep, 1) > stop:
             print(f"stopping before epoch {ep + 1}: it would end after {a.stop_at}", flush=True)
             break
-        te, s8, s16 = time.time(), 0.0, 0.0
-        for k, (x, (t8, t16)) in enumerate(batches.epoch(ep)):
-            l8, l16 = step(tf.constant(x), tf.constant(t8), tf.constant(t16))
-            s8, s16 = s8 + float(l8), s16 + float(l16)
-        print(f"epoch {ep + 1}/{a.epochs}: loss s8 {s8 / a.steps:.3f} s16 {s16 / a.steps:.3f}  "
+        if not power_ok():
+            break
+        te, sums = time.time(), np.zeros(len(D.HEADS))
+        for k, (x, targets) in enumerate(batches.epoch(ep)):
+            sums += [float(v) for v in step(tf.constant(x), [tf.constant(t) for t in targets])]
+        print(f"epoch {ep + 1}/{a.epochs}: loss " + " ".join(f"s{st} {v / a.steps:.3f}" for (st, _, _), v in zip(D.HEADS, sums)) + "  "
               f"{time.time() - te:.0f} s (total {(time.time() - t0) / 60:.1f} min)", flush=True)
         done_epochs = ep + 1
         Path(a.out).mkdir(parents=True, exist_ok=True)

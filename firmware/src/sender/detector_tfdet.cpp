@@ -1,5 +1,5 @@
 // One-pass person detector (build flag USE_TFDET, env sender_demo_det). The VGA frame is shrunk to 160x120 grey,
-// the model (detector/esp/train_det.py) runs once and returns two grids of cells; every cell sure enough becomes a
+// the model (detector/esp/train_det.py) runs once and returns two or three grids of cells; every cell sure enough becomes a
 // box of its own size around a person (vision::decode_grid), overlapping boxes are merged. This replaces the four
 // quarters + whole frame of detector_tflm.cpp, which could only say which quarter held a person.
 // Estimated ~140 ms per frame on the AI-Thinker at 160 MHz (sender_demo) from the MAC count (9.6 M vs 7.2 M for the old model's
@@ -16,7 +16,7 @@
 #include "vision.h"
 #include "camlog.h"  // last: routes Serial to the camera log
 
-// 0.70 gives 0.33 false boxes per picture on the test set (eval_det.py; 0.35 would give ~6). This model's scores
+// 0.70 gives 0.39 false boxes per picture on the test set with the offsets below (eval_det.py; 0.35 gives ~6). This model's scores
 // sit higher than the old classifier's, so the policy thresholds (sar_policy.h, 50/65/85%) need recalibrating
 // from its scores before relying on the levels.
 #define DET_MIN 0.70f
@@ -26,9 +26,14 @@
 #define ARENA_BYTES (110 * 1024)
 #define MAX_RAW 64
 
-// Must match det_common.HEADS in detector/esp: (stride, anchor) of the stride-8 and stride-16 grids.
-static const int HEAD_STRIDE[2] = {8, 16};
-static const float HEAD_ANCHOR[2] = {16.0f, 48.0f};
+// Must match det_common.HEADS in detector/esp: (stride, anchor) per grid. A model may have the first two or all three.
+#define N_HEADS 3
+static const int HEAD_STRIDE[N_HEADS] = {8, 16, 32};
+static const float HEAD_ANCHOR[N_HEADS] = {16.0f, 48.0f, 100.0f};
+// Added to each grid's objectness logit before the cutoff (det_common.HEAD_LOGIT_OFFSETS). The bigger-people grids
+// score lower than the stride-8 grid; without this, one cutoff hides them (everyday people 2% found -> 25%,
+// people over 160 px 4% -> 51%, water unchanged, on the test set at 0.25 false boxes per picture).
+static const float HEAD_LOGIT_OFFSET[N_HEADS] = {0.0f, 1.1f, 1.1f};
 
 static tflite::MicroInterpreter* interp = nullptr;
 static TfLiteTensor* input = nullptr;
@@ -67,7 +72,7 @@ static bool model_begin() {
   input = it.input(0);
   Serial.printf("person detector: arena used %u of %u bytes, %u outputs\n", (unsigned)it.arena_used_bytes(),
                 (unsigned)arena_bytes, (unsigned)it.outputs_size());
-  return it.outputs_size() == 2;
+  return it.outputs_size() >= 2 && it.outputs_size() <= N_HEADS;
 }
 
 // Frame (RGB565 big-endian) -> 160x120 camera grey, each pixel the mean of its block, as int8 (grey - 128).
@@ -105,11 +110,13 @@ int detect_people(const camera_fb_t* fb, Detection* out, int max_out) {
   vision::Box raw[MAX_RAW];
   int n = 0;
   float sx = (float)fb->width / IN_W, sy = (float)fb->height / IN_H;
-  for (int k = 0; k < 2; k++) {
+  for (int k = 0; k < (int)interp->outputs_size(); k++) {
     TfLiteTensor* o = interp->output(k);
     int gh = o->dims->data[1], gw = o->dims->data[2];
-    int h = gw == (IN_W + HEAD_STRIDE[0] - 1) / HEAD_STRIDE[0] ? 0 : 1;  // the converter may swap the outputs
-    vision::GridHead head = {gw, gh, HEAD_STRIDE[h], HEAD_ANCHOR[h], o->params.scale, o->params.zero_point};
+    int h = 0;  // which grid this is, from its width: the converter may reorder the outputs
+    while (h < N_HEADS - 1 && gw != (IN_W + HEAD_STRIDE[h] - 1) / HEAD_STRIDE[h]) h++;
+    vision::GridHead head = {gw, gh, HEAD_STRIDE[h], HEAD_ANCHOR[h], o->params.scale, o->params.zero_point,
+                             HEAD_LOGIT_OFFSET[h]};
     n = vision::decode_grid(o->data.int8, head, DET_MIN, sx, sy, fb->width, fb->height, raw, n, MAX_RAW);
   }
   n = vision::merge_boxes(raw, n, 0.4f);

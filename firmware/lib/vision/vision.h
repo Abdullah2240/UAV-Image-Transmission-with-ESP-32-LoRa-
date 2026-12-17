@@ -30,6 +30,7 @@ struct GridHead {
   float anchor;         // box size, in model-input px, that log w = log h = 0 stands for
   float scale;          // int8 output quantisation
   int zero_point;
+  float logit_offset = 0.0f;  // added to the objectness logit: per-grid calibration (detector/esp/eval_det.py)
 };
 
 // Appends to boxes[n..] every cell whose person probability is >= thr, as a box in frame px: model-input px times

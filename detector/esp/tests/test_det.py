@@ -42,7 +42,8 @@ def test_yolo_boxes_person_class_only():
 
 
 def test_small_person_goes_to_stride8_head_big_to_stride16():
-    t8, t16 = D.make_targets(np.array([[20, 20, 30, 40], [80, 10, 120, 100]], np.float32))
+    t8, t16, t32 = D.make_targets(np.array([[20, 20, 30, 40], [80, 10, 120, 100]], np.float32))
+    assert t32[55 // 32, 100 // 32, 0] == 1  # 90 px tall: also on the big-people grid
     assert t8[..., 0].sum() == 1 and t8[30 // 8, 25 // 8, 0] == 1
     assert t16[..., 0].sum() == 1 and t16[55 // 16, 100 // 16, 0] == 1
     # cells around a person's centre are neither person nor background
@@ -52,7 +53,7 @@ def test_small_person_goes_to_stride8_head_big_to_stride16():
 
 
 def test_tiny_person_is_ignored_not_background():
-    t8, _ = D.make_targets(np.array([[50, 50, 51, 52]], np.float32))
+    t8 = D.make_targets(np.array([[50, 50, 51, 52]], np.float32))[0]
     assert t8[..., 0].sum() == 0 and t8[51 // 8, 50 // 8, 5] == 0
 
 
@@ -91,8 +92,10 @@ def test_augment_moves_boxes_with_the_picture():
 
 def test_firmware_head_constants_match():
     src = (ROOT / "firmware" / "src" / "sender" / "detector_tfdet.cpp").read_text()
-    assert "HEAD_STRIDE[2] = {%d, %d}" % (D.HEADS[0][0], D.HEADS[1][0]) in src
-    assert "HEAD_ANCHOR[2] = {%.1ff, %.1ff}" % (D.HEADS[0][1], D.HEADS[1][1]) in src
+    assert f"#define N_HEADS {len(D.HEADS)}" in src
+    assert "HEAD_STRIDE[N_HEADS] = {%s}" % ", ".join(str(h[0]) for h in D.HEADS) in src
+    assert "HEAD_ANCHOR[N_HEADS] = {%s}" % ", ".join(f"{h[1]:.1f}f" for h in D.HEADS) in src
+    assert "HEAD_LOGIT_OFFSET[N_HEADS] = {%s}" % ", ".join(f"{v:.1f}f" for v in D.HEAD_LOGIT_OFFSETS) in src
     assert f"#define IN_W {D.IN_W}" in src and f"#define IN_H {D.IN_H}" in src
 
 
@@ -114,4 +117,4 @@ def test_firmware_holds_the_trained_model_and_it_fits():
 def test_trained_model_grids():
     interp = C.load_interpreter(MODEL.read_bytes())
     heads = T.tflite_heads(interp, np.full((D.IN_H, D.IN_W), 128, np.uint8))
-    assert [h.shape for h in heads] == [(15, 20, 5), (8, 10, 5)]
+    assert [h.shape[:2] for h in heads] == D.head_shapes()[:len(heads)] and len(heads) >= 2

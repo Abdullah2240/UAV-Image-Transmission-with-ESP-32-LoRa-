@@ -272,6 +272,8 @@ static void test_vision() {
     if (k == 1) CHECK(out[0].x == 16 && out[0].y == 16 && out[0].w == 64 && out[0].h == 64 && fabsf(out[0].conf - 0.9526f) < 0.01f);
     CHECK(vision::decode_grid(g, head, 0.96f, 4.0f, 4.0f, 640, 480, out, 0, 4) == 0);
     CHECK(vision::decode_grid(g, head, 0.35f, 4.0f, 4.0f, 640, 480, out, 4, 4) == 4);  // full: nothing added
+    vision::GridHead raised = {2, 2, 8, 16.0f, 0.1f, 0, 6.0f};  // offset: logit -5 + 6 = 1 -> 0.73
+    CHECK(vision::decode_grid(g, raised, 0.35f, 4.0f, 4.0f, 640, 480, out, 0, 4) == 4);
   }
 
   static uint8_t img[160 * 120 * 2];

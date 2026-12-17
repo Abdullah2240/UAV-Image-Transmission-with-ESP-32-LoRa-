@@ -16,8 +16,13 @@ from esp_common import rgb_to_camera_grey
 
 IN_W, IN_H = 160, 120            # model input: the VGA frame shrunk 4x
 # (stride, anchor height in input px, people assigned to this head: height range in input px)
-# People 32-48 px tall are taught to both heads, so neither has a blind band at the hand-over.
-HEADS = ((8, 16.0, (0.0, 48.0)), (16, 48.0, (32.0, 1e9)))
+# People in the overlap bands are taught to both heads, so neither has a blind band at the hand-over. The stride-32
+# head (5x4) is for people filling much of the frame, close to the camera; models with only the first two heads
+# still decode correctly (zip stops at the outputs there are).
+HEADS = ((8, 16.0, (0.0, 48.0)), (16, 48.0, (32.0, 96.0)), (32, 100.0, (80.0, 1e9)))
+# Added to each head's objectness logit before the cutoff (firmware HEAD_LOGIT_OFFSET): calibrates the bigger-people
+# grids, which score lower than the stride-8 grid (eval_det.py --offsets 0,1.1,1.1).
+HEAD_LOGIT_OFFSETS = (0.0, 1.1, 1.1)
 MIN_BOX_PX = 3.0                 # smaller people are not learned (and not punished as background either)
 
 
@@ -86,12 +91,12 @@ def sigmoid(x):
     return 1.0 / (1.0 + np.exp(-x))
 
 
-def decode(outputs, thr: float):
+def decode(outputs, thr: float, offsets=None):
     """Raw head outputs (each gh x gw x 5: obj logit, dx, dy logits, log w, log h) -> list of (x0, y0, x1, y1, score)
-    in input px, before NMS."""
+    in input px, before NMS. offsets: added to each head's objectness logit (per-head calibration), default 0."""
     dets = []
-    for (st, anchor, _), o in zip(HEADS, outputs):
-        score = sigmoid(o[..., 0])
+    for k, ((st, anchor, _), o) in enumerate(zip(HEADS, outputs)):
+        score = sigmoid(o[..., 0] + (offsets[k] if offsets else 0.0))
         for gy, gx in zip(*np.nonzero(score >= thr)):
             v = o[gy, gx]
             cx, cy = (gx + sigmoid(v[1])) * st, (gy + sigmoid(v[2])) * st

@@ -38,11 +38,14 @@ def _vga(path):
     return D.letterbox(Image.open(path), 640, 480)[0]
 
 
+PROCS = 6
+
+
 def old_scores(paths, old_bytes):
     """Per picture: P(person) of the four quarters and of the whole frame, cropped as detector_tflm.cpp does."""
     interp = load_interpreter(old_bytes)
     out = []
-    with Pool(6) as pool:
+    with Pool(PROCS) as pool:
         for g in pool.imap(_vga, paths, chunksize=16):
             crops = [camera_crop(g, (x0 + x1) / 2, (y0 + y1) / 2, max(x1 - x0, y1 - y0)) for x0, y0, x1, y1 in QUARTERS + [WHOLE]]
             out.append(person_probs(interp, crops))
@@ -135,6 +138,9 @@ def main():
     ap.add_argument("--cache", type=Path)
     ap.add_argument("--data", type=Path)
     ap.add_argument("--new", required=True, type=Path)
+    ap.add_argument("--first", type=Path, help="an earlier detector to compare as well")
+    ap.add_argument("--offsets", default="", help="per-head logit offsets, e.g. 0,1.1,1.1 (stride 8, 16, 32)")
+    ap.add_argument("--procs", type=int, default=6, help="processes preparing pictures for the old model")
     ap.add_argument("--old", default=str(OLD_CPP))
     ap.add_argument("--out", type=Path)
     ap.add_argument("--photos", type=Path)
@@ -142,6 +148,8 @@ def main():
     ap.add_argument("--old-cutoff", type=float, default=0.55, help="the firmware's DET_PERSON_MIN was 0.55")
     ap.add_argument("--new-cutoff", type=float, default=0.4)
     a = ap.parse_args()
+    global PROCS
+    PROCS = a.procs
     if a.photos:
         return photos(a, patch_quantized_dimension(read_c_array(Path(a.old).read_text()))[0])
     val = np.load(a.cache / "val.npz")
@@ -151,27 +159,30 @@ def main():
     paths = [a.data / "images" / "val" / n for n in val["names"]]
     old_bytes, _ = patch_quantized_dimension(read_c_array(Path(a.old).read_text()))
     po = old_scores(paths, old_bytes)
-    interp = load_interpreter(a.new.read_bytes())
     import train_det as T
     thr_list = [round(t, 3) for t in np.concatenate([np.arange(0.05, 0.5, 0.025), np.arange(0.5, 0.96, 0.05)])]
     # Greedy NMS never lets a lower box remove a higher one, so NMS once at the lowest cutoff, then filter by score.
-    kept = [[tuple(v * 4 for v in d[:4]) + (d[4],) for d in D.nms(D.decode(T.tflite_heads(interp, f), thr_list[0]), top=60)]
-            for f in val["x"]]
-
-    def new_at(i, thr):
-        return [d for d in kept[i] if d[4] >= thr]
-
     res = {"old": score(lambda i, t: old_boxes(po[i], t), gts, srcs, thr_list),
-           "new": score(new_at, gts, srcs, thr_list),
-           "new_tight": score(new_at, gts, srcs, thr_list, tight=True),
            "old_firmware_threshold_0.55": score(lambda i, t: old_boxes(po[i], t), gts, srcs, [0.55])[0]}
+    for name, path in (("first", a.first), ("new", a.new)):
+        if path is None:
+            continue
+        interp = load_interpreter(path.read_bytes())
+        offs = [float(v) for v in a.offsets.split(",")] if a.offsets else None
+        kept = [[tuple(v * 4 for v in d[:4]) + (d[4],) for d in D.nms(D.decode(T.tflite_heads(interp, f), thr_list[0], offs), top=60)]
+                for f in val["x"]]
+
+        def at(i, thr, kept=kept):
+            return [d for d in kept[i] if d[4] >= thr]
+        res[name] = score(at, gts, srcs, thr_list)
+        res[name + "_tight"] = score(at, gts, srcs, thr_list, tight=True)
     print(f"{len(gts)} test pictures, {sum(len(g) for g in gts)} people, {sum(len(g) == 0 for g in gts)} without people")
     keys = ["all", "water", "everyday"] + [n for n, _, _ in SIZES]
     print(f"{'':28s}" + "".join(f"{k:>13s}" for k in keys) + f"{'alarms/pic':>12s}{'empty pics alarmed':>20s}")
     r = res["old_firmware_threshold_0.55"]
     print(f"{'old, firmware cutoff 0.55':28s}" + "".join(f"{r.get(k, 0):>13.0%}" for k in keys) + f"{r['fa_per_pic']:>12.2f}{r['empty_pics_with_alarm']:>20.0%}")
     for fa in (0.1, 0.25, 0.5):
-        for name in ("old", "new", "new_tight"):
+        for name in [n for n in ("old", "first", "first_tight", "new", "new_tight") if n in res]:
             r = at_fa(res[name], fa)
             label = f"{name} @<= {fa} alarms/pic"
             if r is None:
