@@ -42,7 +42,8 @@ static void test_packets() {
   print_pkt("detect", b, n);
   n = pkt_hello(b, 1, 0, 33.6844202, 73.0478848, 9, 640, 480);
   print_pkt("hello", b, n);
-  n = pkt_roi_info(b, 1, 1, 3, 1, 96, 160, 32, 0, 30, 15);
+  n = pkt_roi_info(b, 1, 1, 3, 1, 96, 160, 32, 0, 30, 15, sar::RULE_LIKELY_MEAN, (uint8_t)sar::Reason::UPGRADE, 0.71f);
+  CHECK(n == 14);
   print_pkt("roi_info", b, n);
   uint8_t data[200];
   for (int i = 0; i < 200; i++) data[i] = (uint8_t)i;
@@ -89,7 +90,7 @@ static void test_two_people() {
 struct Counts {
   int detect = 0, roi = 0, lost = 0;
   sar::Reason last_roi = sar::Reason::NONE;
-  uint8_t first_level = 0, last_level = 0;
+  uint8_t first_level = 0, last_level = 0, last_rule = 0;
 };
 
 // frames: conf/size per frame (conf < 0 = no detection). ack_frame: from this frame on, pending ROIs are acked.
@@ -108,6 +109,7 @@ static Counts run(sar::Policy& pol, const float* conf, const float* size, int n,
         if (c.roi++ == 0) c.first_level = acts[i].level;
         c.last_roi = acts[i].reason;
         c.last_level = acts[i].level;
+        c.last_rule = acts[i].rule;
       }
       if (acts[i].kind == sar::ActionKind::LOST) c.lost++;
     }
@@ -135,11 +137,19 @@ static void test_policy() {
     CHECK(c.roi == 2 && c.first_level == sar::LEVEL_POSSIBLE && c.last_level == sar::LEVEL_LIKELY &&
           c.last_roi == sar::Reason::UPGRADE);
   }
-  {  // one 90% frame: likely at once
+  {  // one 90% frame waits for a second
     sar::Policy pol;
-    float conf[] = {0.9f};
+    float conf[] = {0.9f, 0.9f};
+    CHECK(run(pol, conf, nullptr, 1).roi == 0);
     Counts c = run(pol, conf, nullptr, 1);
-    CHECK(c.roi == 1 && c.detect == 1 && c.first_level == sar::LEVEL_LIKELY);
+    CHECK(c.roi == 1 && c.detect == 1 && c.first_level == sar::LEVEL_LIKELY && c.last_rule == sar::RULE_LIKELY_STRONG);
+  }
+  {  // scattered sightings do not add up, nor do 54% frames with hidden 38% ones between them
+    sar::Policy a, b;
+    float far_apart[] = {0.6f, -1, -1, -1, 0.6f, -1, -1, -1, 0.6f, -1, -1, -1};
+    float uncertain[] = {0.54f, 0.38f, 0.54f, 0.38f, 0.54f, 0.38f};
+    CHECK(run(a, far_apart, nullptr, 12).roi == 0);
+    CHECK(run(b, uncertain, nullptr, 6).roi == 0);
   }
   {  // 45% never sends
     sar::Policy pol;
@@ -171,15 +181,15 @@ static void test_policy() {
     sar::Policy pol;
     float conf[] = {0.86f, 0.86f, 0.86f, 0.99f};
     float size[] = {1.0f, 1.0f, 1.0f, 2.2f};
-    Counts c = run(pol, conf, size, 4, 1);
+    Counts c = run(pol, conf, size, 4, 2);
     CHECK(c.roi == 2 && c.last_roi == sar::Reason::BETTER_VIEW);
   }
   {
     sar::PolicyConfig cfg;
     cfg.max_misses = 3;
     sar::Policy pol(cfg);
-    float conf[] = {0.9f, -1, -1, -1, -1, -1, -1};
-    Counts c = run(pol, conf, nullptr, 7, 1);
+    float conf[] = {0.9f, 0.9f, -1, -1, -1, -1, -1, -1};
+    Counts c = run(pol, conf, nullptr, 8, 2);
     CHECK(c.lost == 1);
   }
   {
@@ -206,6 +216,7 @@ static void test_policy() {
     sar::Policy pol(cfg);
     sar::Action acts[8];
     sar::Detection d = det(0, 0, 0.9f);
+    CHECK(pol.step(-0.2f, &d, 1, acts, 8) == 0);
     CHECK(pol.step(0.0f, &d, 1, acts, 8) == 2);
     pol.on_roi_sent(1, 3.0f);
     CHECK(pol.step(3.5f, &d, 1, acts, 8) == 0);
@@ -241,6 +252,10 @@ static void test_vision() {
   vision::Box b[3] = {{0, 0, 10, 10, 0.5f}, {1, 1, 10, 10, 0.9f}, {50, 50, 10, 10, 0.4f}};
   n = vision::merge_boxes(b, 3, 0.5f);
   CHECK(n == 2 && b[0].conf == 0.9f && b[1].conf == 0.4f);
+
+  vision::Box q[3] = {{0, 0, 320, 240, 0.9f}, {40, 40, 60, 80, 0.7f}, {320, 0, 320, 240, 0.6f}};
+  n = vision::drop_contained(q, 3, 0.6f);  // the patch lies in the first quarter; the other quarter stays
+  CHECK(n == 2 && q[0].conf == 0.9f && q[1].conf == 0.6f);
 
   static uint8_t img[160 * 120 * 2];
   vision::SaliencyConfig cfg;

@@ -98,3 +98,15 @@ def test_describe_is_6_bytes_and_names_colours():
     assert P.colour_name((20, 20, 20)) == "black"
     assert P.colour_name((128, 128, 128)) == "grey"
     assert P.colour_name((20, 40, 100)) == "dark blue"
+
+
+def test_roi_info_says_why_and_old_cameras_still_decode():
+    p = P.RoiInfo(node=1, seq=1, ack_req=False, track=3, roi=1, w=64, h=64, tile=32, codec=0, quality=40, n_tiles=4,
+                  rule=P.RULE_LIKELY_MEAN, reason=P.REASON_UPGRADE, score=0.71)
+    raw = P.encode(p)
+    assert len(raw) == 14 and P.decode(raw) == p
+    assert P.why_sent(p) == "likely: average 71% over recent frames (raised from possible)"
+    old = P.decode(raw[:12])  # firmware from before the rule was sent
+    assert (old.n_tiles, old.rule) == (4, P.RULE_NONE) and P.why_sent(old) == ""
+    with pytest.raises(ValueError):
+        P.decode(raw[:13])

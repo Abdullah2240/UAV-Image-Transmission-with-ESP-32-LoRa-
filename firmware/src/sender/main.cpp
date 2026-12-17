@@ -100,7 +100,7 @@ static uint8_t encode_roi(const Roi& r, uint8_t q, uint8_t* hdr, size_t* hdr_len
 }
 
 // Sends one ROI; returns true when the ground confirmed every tile.
-static bool send_roi(const Roi& r, uint8_t track, uint8_t level) {
+static bool send_roi(const Roi& r, uint8_t track, uint8_t level, uint8_t rule, uint8_t reason, float score) {
   static uint8_t hdr[HDR_MAX];
   size_t hdr_len = 0;
   uint8_t want = MODE_Q[PICTURE_MODE][level > 2 ? 2 : level];
@@ -121,7 +121,8 @@ static bool send_roi(const Roi& r, uint8_t track, uint8_t level) {
     for (int i = 0; i < n; i++)
       if (missing >> i & 1) last = i;
     // ROI_INFO again every round: if it was lost, the ground still learns the ROI's size and quality.
-    send(pkt_roi_info(pkt, NODE_ID, seq, track, roi_id, r.w, r.h, ROI_TILE, 0, q, (uint8_t)n), "ROI_INFO");
+    send(pkt_roi_info(pkt, NODE_ID, seq, track, roi_id, r.w, r.h, ROI_TILE, 0, q, (uint8_t)n, rule, reason, score),
+         "ROI_INFO");
     uint8_t ack_seq = 0;
     for (int i = 0; i < n; i++) {
       if (!(missing >> i & 1)) continue;
@@ -145,7 +146,7 @@ static const sar::Track* find_track(uint8_t id) {
   return nullptr;
 }
 
-static void queue_view(const camera_fb_t* fb, uint8_t id, const Detection& d, float t, uint8_t level);
+static void queue_view(const camera_fb_t* fb, uint8_t id, const Detection& d, float t, const sar::Action& a);
 static void improve_views(const camera_fb_t* fb, float t);
 static void send_due_views(float t);
 
@@ -166,8 +167,9 @@ void setup() {
     sar::PolicyConfig pc;
     Serial.printf("picture mode %s: possible q%u %upx, likely q%u %upx\n", MODE_NAME[PICTURE_MODE],
                   MODE_Q[PICTURE_MODE][1], MODE_PX[PICTURE_MODE][1], MODE_Q[PICTURE_MODE][2], MODE_PX[PICTURE_MODE][2]);
-    Serial.printf("levels: possible = mean >= %.2f over %d frames; likely = mean >= %.2f over %d frames or one >= %.2f\n",
-                  pc.possible_mean, pc.possible_frames, pc.likely_mean, pc.likely_frames, pc.likely_single);
+    Serial.printf("levels: possible = seen in %d of %d frames, mean >= %.2f; likely = seen in %d of %d, mean >= %.2f, "
+                  "or %d of %d >= %.2f\n", pc.possible_seen, pc.window, pc.possible_mean, pc.likely_seen, pc.window,
+                  pc.likely_mean, pc.strong_hits, pc.strong_window, pc.strong_conf);
   }
   esp_err_t ce = camera_begin();
   Serial.printf("camera: %s\n", ce == ESP_OK ? "ok" : esp_err_to_name(ce));
@@ -232,14 +234,12 @@ void loop() {
   sar::Action acts[MAX_FRAME_DETS + 2];
   int na = policy.step(t, sd, nd, acts, MAX_FRAME_DETS + 2);
   static const char* const LEVEL_NAME[3] = {"none", "POSSIBLE", "LIKELY"};
+  static const char* const RULE_NAME[4] = {"no rule", "possible average", "likely average", "very sure twice"};
   for (int i = 0; i < policy.tracker().count(); i++) {  // every track: what the policy thinks of it now
     const sar::Track& tr = policy.tracker().at(i);
-    float sum = 0;
-    int k0 = tr.n_confs > 5 ? tr.n_confs - 5 : 0;
-    for (int k = k0; k < tr.n_confs; k++) sum += tr.confs[k];
-    Serial.printf("  track %u: seen %d, missed %d, last %.2f, mean5 %.2f, evidence %s, reported %s, at E%+.1f N%+.1f m\n",
-                  tr.id, tr.n_confs, tr.misses, tr.n_confs ? tr.confs[tr.n_confs - 1] : 0.0f,
-                  tr.n_confs > k0 ? sum / (tr.n_confs - k0) : 0.0f, LEVEL_NAME[policy.level(tr)],
+    sar::Evidence ev = policy.evaluate(tr);
+    Serial.printf("  track %u: seen %d, missed %d, last %.2f, score %.2f, evidence %s (%s), reported %s, at E%+.1f N%+.1f m\n",
+                  tr.id, tr.hits, tr.misses, tr.last_det.conf, ev.score, LEVEL_NAME[ev.level], RULE_NAME[ev.rule],
                   LEVEL_NAME[policy.level_of(tr.id)], tr.x[0], tr.x[1]);
   }
   static const char* const REASON_NAME[] = {"-", "new", "no_ack", "better_view", "upgrade"};
@@ -247,8 +247,8 @@ void loop() {
     const sar::Action& a = acts[i];
     if (a.kind == sar::ActionKind::DETECT) Serial.printf("  decide: DETECT for %u person(s)\n", a.n_ids);
     else if (a.kind == sar::ActionKind::ROI)
-      Serial.printf("  decide: PICTURE of track %u, %s, reason %s\n", a.ids[0], LEVEL_NAME[a.level > 2 ? 2 : a.level],
-                    REASON_NAME[(int)a.reason]);
+      Serial.printf("  decide: PICTURE of track %u, %s, rule %s at %.2f, reason %s\n", a.ids[0],
+                    LEVEL_NAME[a.level > 2 ? 2 : a.level], RULE_NAME[a.rule & 3], a.score, REASON_NAME[(int)a.reason]);
     else Serial.printf("  decide: LOST track %u\n", a.ids[0]);
   }
 
@@ -258,7 +258,7 @@ void loop() {
     const sar::Detection& sd_ = acts[i].det;
     Detection d = {(uint16_t)sd_.frame_box[0], (uint16_t)sd_.frame_box[1], (uint16_t)sd_.frame_box[2],
                    (uint16_t)sd_.frame_box[3], sd_.conf};
-    queue_view(fb, acts[i].ids[0], d, t, acts[i].level);
+    queue_view(fb, acts[i].ids[0], d, t, acts[i]);
   }
 #ifdef BEST_VIEW_MS
   improve_views(fb, t);
@@ -276,7 +276,7 @@ void loop() {
         p[np] = {};
         p[np].track = tr->id;
         p[np].cls = policy.level_of(tr->id);  // class nibble = certainty level (1 possible, 2 likely)
-        p[np].conf = tr->confs[tr->n_confs - 1];
+        p[np].conf = policy.evaluate(*tr).score;  // what the rules judge, not just the last frame
         p[np].east_m = tr->x[0];
         p[np].north_m = tr->x[1];
         p[np].vx = tr->x[2];
@@ -301,7 +301,8 @@ struct ViewSlot {
   bool used;
   uint8_t id;
   Roi roi;
-  uint8_t level;
+  uint8_t level, rule, reason;  // why the policy asked for this picture
+  float score;
   float conf;
   uint16_t colour;
   uint8_t pose;
@@ -315,7 +316,8 @@ static ViewSlot* find_view(uint8_t id) {
   return nullptr;
 }
 
-static void queue_view(const camera_fb_t* fb, uint8_t id, const Detection& d, float t, uint8_t level) {
+static void queue_view(const camera_fb_t* fb, uint8_t id, const Detection& d, float t, const sar::Action& a) {
+  const uint8_t level = a.level;
   if (ViewSlot* w = find_view(id)) {  // already watching this person
     if (level > w->level) {           // became likely while still choosing: send one better picture instead
       Roi up = {};
@@ -325,6 +327,8 @@ static void queue_view(const camera_fb_t* fb, uint8_t id, const Detection& d, fl
         w->conf = d.conf;
       }
       w->level = level;
+      w->rule = a.rule;  // the reason stays: no picture of this person has gone out yet
+      w->score = a.score;
     }
     return;
   }
@@ -337,6 +341,9 @@ static void queue_view(const camera_fb_t* fb, uint8_t id, const Detection& d, fl
   if (!v || !roi_extract(fb, d, &v->roi, MODE_PX[PICTURE_MODE][level])) return;
   v->used = true;
   v->level = level;
+  v->rule = a.rule;
+  v->reason = (uint8_t)a.reason;
+  v->score = a.score;
   v->id = id;
   v->conf = d.conf;
   v->colour = vision::dominant_colour(fb->buf, fb->width, fb->height, d.x, d.y, d.w, d.h);
@@ -381,7 +388,7 @@ static void send_due_views(float t) {
                   v.pose == 1 ? "upright" : v.pose == 2 ? "lying" : "unclear");
     send(pkt_describe(pkt, NODE_ID, seq, v.id, v.colour, v.pose), "DESCRIBE");
 #endif
-    bool complete = send_roi(v.roi, v.id, v.level);
+    bool complete = send_roi(v.roi, v.id, v.level, v.rule, v.reason, v.score);
     (void)t;
 #ifdef USE_STUB_DETECTOR
     // Snapshot mode: one picture per boot, then camera off + deep sleep so the sensor does not heat up.

@@ -29,9 +29,13 @@ Single source of truth for `protocol/packets.py` (ground station, simulation) an
 
 **DETECT** — `t_ds:u16` (time in 0.1 s, wraps) then 1–27 records of 9 B:
 `track:u8, cls_conf:u8 (class<<4 | conf_q4), east_dm5:i16, north_dm5:i16, vx_dms:i8, vy_dms:i8, size:u8 (w_q4<<4 | h_q4)`
+- class = certainty level (1 possible, 2 likely). conf = average over the recent frames in which the person was seen, not the last frame.
 - conf_q4 = round(conf × 15); east/north in 0.5 m units from HELLO origin; vx/vy in 0.1 m/s; w/h in 0.25 m (0–3.75 m).
 
-**ROI_INFO** — `track:u8, roi:u8, w:u16, h:u16, tile:u8, codec:u8, quality:u8, n_tiles:u8` (10 B)
+**ROI_INFO** — `track:u8, roi:u8, w:u16, h:u16, tile:u8, codec:u8, quality:u8, n_tiles:u8, why:u8 (rule<<4 | reason), score:u8 (%)` (12 B)
+- `rule` = the sender rule that triggered the picture: 1 possible (average), 2 likely (average), 3 likely (very sure more than once), 0 not given. `score` = the confidence that rule saw.
+- `reason` = the occasion: 1 new person, 2 resent (no ACK), 3 clearer view, 4 raised from possible to likely.
+- Cameras flashed before this field send 10 B; the ground accepts both. The Uno and the gateway read only track and roi.
 - codec 0 = stripped-JPEG tiles (B3), 1 = luma tiles + chroma/8 (B2), 2 = full JPEG (A).
 
 **ROI_INFO is repeated at the start of every resend round.** The ground ignores a repeated ROI_INFO for the same (track, roi), and keeps tiles per (track, roi) even if their ROI_INFO was lost.

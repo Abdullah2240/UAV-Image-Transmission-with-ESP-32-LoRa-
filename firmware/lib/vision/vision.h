@@ -20,6 +20,8 @@ int tile_starts(int length, int tile, int min_overlap, int* out, int max_out);
 
 // Non-maximum suppression: drops boxes overlapping a higher-confidence box by IoU > iou_thr. Returns new count.
 int merge_boxes(Box* boxes, int n, float iou_thr = 0.5f);
+// After merge_boxes (sorted by confidence): drops a box when more than frac of the smaller one lies in a kept box.
+int drop_contained(Box* boxes, int n, float frac);
 
 struct SaliencyConfig {
   int cell = 8;               // px per grid cell

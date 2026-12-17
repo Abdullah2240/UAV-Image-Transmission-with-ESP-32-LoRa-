@@ -124,7 +124,7 @@ def frame_detections(rng, people, t, dx, dy):
 
 
 def roi_sizes(nbytes: int = ROI_BYTES):
-    return [12] + packets_for(nbytes)  # ROI_INFO + tiles
+    return [14] + packets_for(nbytes)  # ROI_INFO + tiles
 
 
 def run_one(method: str, dist_m: float, seed: int):

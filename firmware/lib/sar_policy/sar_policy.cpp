@@ -38,6 +38,14 @@ void Tracker::predict(Track& tr, float t) {
   tr.last_t = t;
 }
 
+void Tracker::push_conf(Track& tr, float conf) {
+  if (tr.n_confs == CONF_HISTORY) {
+    memmove(tr.confs, tr.confs + 1, sizeof(float) * (CONF_HISTORY - 1));
+    tr.n_confs--;
+  }
+  tr.confs[tr.n_confs++] = conf;
+}
+
 void Tracker::correct(Track& tr, const Detection& d) {
   // H picks the first two states. S = P[0:2,0:2] + R ; K = P[:,0:2] S^-1
   float s00 = tr.P[0][0] + r_, s01 = tr.P[0][1], s10 = tr.P[1][0], s11 = tr.P[1][1] + r_;
@@ -56,11 +64,7 @@ void Tracker::correct(Track& tr, const Detection& d) {
   memcpy(tr.P, N, sizeof(N));
   tr.hits++;
   tr.misses = 0;
-  if (tr.n_confs == CONF_HISTORY) {
-    memmove(tr.confs, tr.confs + 1, sizeof(float) * (CONF_HISTORY - 1));
-    tr.n_confs--;
-  }
-  tr.confs[tr.n_confs++] = d.conf;
+  push_conf(tr, d.conf);
   tr.last_det = d;
 }
 
@@ -89,7 +93,10 @@ int Tracker::update(float t, const Detection* dets, int n_dets, Track* dropped, 
     t_used[bi] = d_used[bj] = true;
   }
   for (int i = 0; i < n_; i++)
-    if (!t_used[i]) tracks_[i].misses++;
+    if (!t_used[i]) {
+      tracks_[i].misses++;
+      push_conf(tracks_[i], 0.0f);
+    }
   for (int j = 0; j < n_dets; j++) {
     if (d_used[j] || n_ >= MAX_TRACKS) continue;
     Track& tr = tracks_[n_++];
@@ -148,21 +155,27 @@ Policy::State* Policy::state(uint8_t id, bool create) {
   return nullptr;
 }
 
-static float mean_last(const Track& tr, int n) {
-  int start = tr.n_confs > n ? tr.n_confs - n : 0;
+// Counts the last n frames with confidence >= min_conf (and > 0 = seen); *mean is their average.
+static int count_last(const Track& tr, int n, float min_conf, float* mean) {
+  int hits = 0;
   float s = 0;
-  for (int i = start; i < tr.n_confs; i++) s += tr.confs[i];
-  return tr.n_confs > start ? s / (tr.n_confs - start) : 0.0f;
+  for (int i = tr.n_confs > n ? tr.n_confs - n : 0; i < tr.n_confs; i++)
+    if (tr.confs[i] > 0 && tr.confs[i] >= min_conf) {
+      hits++;
+      s += tr.confs[i];
+    }
+  *mean = hits ? s / hits : 0.0f;
+  return hits;
 }
 
-uint8_t Policy::level(const Track& tr) const {
-  if (tr.n_confs == 0) return LEVEL_NONE;
-  if (tr.confs[tr.n_confs - 1] >= cfg_.likely_single ||
-      (tr.n_confs >= cfg_.likely_frames && mean_last(tr, cfg_.likely_frames) >= cfg_.likely_mean))
-    return LEVEL_LIKELY;
-  int window = cfg_.possible_frames > cfg_.likely_frames ? cfg_.possible_frames : cfg_.likely_frames;
-  if (tr.n_confs >= cfg_.possible_frames && mean_last(tr, window) >= cfg_.possible_mean) return LEVEL_POSSIBLE;
-  return LEVEL_NONE;
+Evidence Policy::evaluate(const Track& tr) const {
+  float mean;
+  if (count_last(tr, cfg_.strong_window, cfg_.strong_conf, &mean) >= cfg_.strong_hits)
+    return {LEVEL_LIKELY, RULE_LIKELY_STRONG, mean};
+  int seen = count_last(tr, cfg_.window, 0.0f, &mean);
+  if (seen >= cfg_.likely_seen && mean >= cfg_.likely_mean) return {LEVEL_LIKELY, RULE_LIKELY_MEAN, mean};
+  if (seen >= cfg_.possible_seen && mean >= cfg_.possible_mean) return {LEVEL_POSSIBLE, RULE_POSSIBLE_MEAN, mean};
+  return {LEVEL_NONE, RULE_NONE, mean};
 }
 
 uint8_t Policy::level_of(uint8_t id) const {
@@ -207,15 +220,17 @@ int Policy::step(float t, const Detection* dets, int n_dets, Action* out, int ma
     if (tr.misses) continue;
     State* st = state(tr.id, true);
     if (!st) continue;
-    uint8_t lvl = level(tr);
-    if (lvl > st->level) {  // first report, or possible -> likely: a (better) picture, sent with a DETECT
+    Evidence ev = evaluate(tr);
+    if (ev.level > st->level) {  // first report, or possible -> likely: a (better) picture, sent with a DETECT
       Reason why = st->level == LEVEL_NONE ? Reason::NEW : Reason::UPGRADE;
-      st->level = lvl;
+      st->level = ev.level;
+      st->rule = ev.rule;
+      st->score = ev.score;
       st->since_update = 0;
       st->retries = 0;
       report.ids[report.n_ids++] = tr.id;
       mark_roi(tr, *st, t);
-      rois[nr++] = Action{ActionKind::ROI, why, 1, {tr.id}, tr.last_det, lvl};
+      rois[nr++] = Action{ActionKind::ROI, why, 1, {tr.id}, tr.last_det, st->level, st->rule, st->score};
       continue;
     }
     if (st->level == LEVEL_NONE) continue;
@@ -228,12 +243,12 @@ int Policy::step(float t, const Detection* dets, int n_dets, Action* out, int ma
       if (st->retries < cfg_.max_roi_retries) {
         st->retries++;
         mark_roi(tr, *st, t);
-        rois[nr++] = Action{ActionKind::ROI, Reason::NO_ACK, 1, {tr.id}, d, st->level};
+        rois[nr++] = Action{ActionKind::ROI, Reason::NO_ACK, 1, {tr.id}, d, st->level, st->rule, st->score};
       }
     } else if (st->level == LEVEL_LIKELY &&
                (d.conf >= st->sent_conf + cfg_.better_conf_gain || d.size_m >= st->sent_size * cfg_.better_size_ratio)) {
       mark_roi(tr, *st, t);
-      rois[nr++] = Action{ActionKind::ROI, Reason::BETTER_VIEW, 1, {tr.id}, d, st->level};
+      rois[nr++] = Action{ActionKind::ROI, Reason::BETTER_VIEW, 1, {tr.id}, d, st->level, st->rule, st->score};
     }
   }
   int n = 0;

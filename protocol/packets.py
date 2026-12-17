@@ -6,6 +6,8 @@ from dataclasses import dataclass, field
 
 HELLO, DETECT, ROI_INFO, ROI_TILE, ACK, LOST, HDR, DESCRIBE = range(8)
 POSE_UNKNOWN, POSE_UPRIGHT, POSE_LYING = range(3)
+RULE_NONE, RULE_POSSIBLE_MEAN, RULE_LIKELY_MEAN, RULE_LIKELY_STRONG = range(4)
+REASON_NONE, REASON_NEW, REASON_NO_ACK, REASON_BETTER_VIEW, REASON_UPGRADE = range(5)
 MAX_PAYLOAD = 255
 MAX_TILE_DATA = MAX_PAYLOAD - 5
 MAX_HDR_DATA = MAX_PAYLOAD - 8
@@ -61,6 +63,9 @@ class RoiInfo(Header):
     codec: int
     quality: int
     n_tiles: int
+    rule: int = RULE_NONE      # why it was sent: the sender rule, the occasion, and the score the rule saw
+    reason: int = REASON_NONE
+    score: float = 0.0
 
 
 @dataclass
@@ -141,7 +146,8 @@ def encode(p: Header) -> bytes:
                         _clamp(q.w_m * 4, 0, 15) << 4 | _clamp(q.h_m * 4, 0, 15))
             for q in p.people)
     elif isinstance(p, RoiInfo):
-        body = struct.pack(">BBHHBBBB", p.track, p.roi, p.w, p.h, p.tile, p.codec, p.quality, p.n_tiles)
+        body = struct.pack(">BBHHBBBBBB", p.track, p.roi, p.w, p.h, p.tile, p.codec, p.quality, p.n_tiles,
+                           (p.rule & 0x0F) << 4 | (p.reason & 0x0F), _clamp(p.score * 100, 0, 100))
     elif isinstance(p, RoiTile):
         if len(p.data) > MAX_TILE_DATA:
             raise ValueError(f"tile data {len(p.data)} B > {MAX_TILE_DATA} B")
@@ -189,8 +195,10 @@ def _decode(raw: bytes) -> Header:
                                  vx=vx / 10, vy=vy / 10, w_m=(sz >> 4) / 4, h_m=(sz & 0x0F) / 4))
         return Detect(**hd, t_s=ds / 10, people=people)
     if t == ROI_INFO:
+        why, score = struct.unpack(">BB", b[10:]) if len(b) != 10 else (0, 0)  # 10 B: camera before the rule was sent
         return RoiInfo(**hd, **dict(zip(["track", "roi", "w", "h", "tile", "codec", "quality", "n_tiles"],
-                                        struct.unpack(">BBHHBBBB", b))))
+                                        struct.unpack(">BBHHBBBB", b[:10]))),
+                       rule=why >> 4, reason=why & 0x0F, score=score / 100)
     if t == ROI_TILE:
         tr, roi, idx = struct.unpack(">BBB", b[:3])
         return RoiTile(**hd, track=tr, roi=roi, index=idx, data=bytes(b[3:]))
@@ -207,6 +215,18 @@ def _decode(raw: bytes) -> Header:
         tr, c, pose = struct.unpack(">BHB", b)
         return Describe(**hd, track=tr, rgb565=c, pose=pose)
     raise ValueError(f"unknown packet type {t}")
+
+
+def why_sent(p: RoiInfo) -> str:
+    """Plain sentence: which sender rule triggered this picture. Empty for cameras that do not say."""
+    rule = {RULE_POSSIBLE_MEAN: "possible: average {s} over recent frames",
+            RULE_LIKELY_MEAN: "likely: average {s} over recent frames",
+            RULE_LIKELY_STRONG: "likely: very sure more than once, {s}"}.get(p.rule)
+    if rule is None:
+        return ""
+    occasion = {REASON_NO_ACK: " (sent again: not confirmed)", REASON_BETTER_VIEW: " (clearer view)",
+                REASON_UPGRADE: " (raised from possible)"}.get(p.reason, "")
+    return rule.format(s=f"{p.score:.0%}") + occasion
 
 
 def missing_tiles(bitmap: int, n_tiles: int) -> list[int]:

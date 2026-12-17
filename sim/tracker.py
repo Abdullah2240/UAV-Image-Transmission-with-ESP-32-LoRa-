@@ -29,7 +29,7 @@ class Track:
     last_t: float
     hits: int = 1
     misses: int = 0
-    confs: deque = field(default_factory=lambda: deque(maxlen=10))
+    confs: deque = field(default_factory=lambda: deque(maxlen=10))  # one per frame; 0 = not seen in that frame
     last_det: Detection | None = None
 
     @property
@@ -106,6 +106,7 @@ class Tracker:
         for i, trk in enumerate(self.tracks):
             if i not in matched_t:
                 trk.misses += 1
+                trk.confs.append(0.0)
         for j, d in enumerate(dets):
             if j not in matched_d:
                 self.tracks.append(self._new(t, d))

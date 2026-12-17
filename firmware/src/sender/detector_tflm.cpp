@@ -26,7 +26,10 @@
 #include "vision.h"
 #include "camlog.h"  // last: routes Serial to the camera log
 
-#define DET_PERSON_MIN 0.55f  // model probability to accept a region as a person
+// Only what is clearly nothing is dropped here. This must stay below the policy's possible_mean (sar_policy.h):
+// the rules decide on averages, so they have to see the uncertain frames too.
+#define DET_PERSON_MIN 0.35f
+#define DET_CLEAR 0.50f       // a region this sure makes the whole-frame check unnecessary
 #define DET_MAX_COLOUR 2      // colour-contrast candidates checked per frame (each costs one inference)
 #define MODEL_SIZE 96
 #ifdef TFLM_ESP_NN
@@ -154,17 +157,21 @@ int detect_people(const camera_fb_t* fb, Detection* out, int max_out) {
     }
   }
   // A person close to the camera spans the quarters and fits no candidate: check the whole frame, but only
-  // when nothing smaller matched, so one person never yields two overlapping boxes.
-  if (nf == 0) {
+  // when nothing smaller clearly matched, so one person never yields two overlapping boxes.
+  float best = 0.0f;
+  for (int i = 0; i < nf; i++) best = found[i].conf > best ? found[i].conf : best;
+  if (best < DET_CLEAR) {
     vision::Box whole = {0, 0, (int)fb->width, (int)fb->height, 0.0f};
     float p = person_prob(fb, whole);
     Serial.printf("check full frame: person %.2f\n", p);
-    if (p >= DET_PERSON_MIN) {
-      found[nf] = whole;
-      found[nf++].conf = p;
+    if (p >= DET_PERSON_MIN && p > best) {  // replaces the weaker parts: still one box per person
+      found[0] = whole;
+      found[0].conf = p;
+      nf = 1;
     }
   }
   nf = vision::merge_boxes(found, nf, 0.3f);
+  nf = vision::drop_contained(found, nf, 0.6f);  // a colour patch inside a quarter is the same person
   int n = 0;
   for (int i = 0; i < nf && n < max_out; i++)
     out[n++] = {(uint16_t)found[i].x, (uint16_t)found[i].y, (uint16_t)found[i].w, (uint16_t)found[i].h, found[i].conf};

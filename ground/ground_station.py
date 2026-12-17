@@ -148,7 +148,7 @@ class GroundStation:
             self._people.write_text("track,colour,rgb,pose\n")
         self._rois = self.out / "rois.csv"
         if not self._rois.exists():
-            self._rois.write_text("track,roi,w,h,quality,n_tiles,missing,ground_conf\n")
+            self._rois.write_text("track,roi,w,h,quality,n_tiles,missing,rule,reason,score,ground_conf\n")
 
     def _complete(self, key) -> bool:
         info = self.infos.get(key)
@@ -271,8 +271,11 @@ class GroundStation:
         if self.verifier:
             note += f", ground detector person conf {conf:.2f}"
         with open(self._rois, "a", newline="") as f:
-            csv.writer(f).writerow([r.track, r.roi, r.w, r.h, r.quality, r.n_tiles, len(self.last_missing), f"{conf:.3f}"])
+            csv.writer(f).writerow([r.track, r.roi, r.w, r.h, r.quality, r.n_tiles, len(self.last_missing), r.rule, r.reason,
+                                    round(r.score, 2), f"{conf:.3f}"])
         print(f"ROI track {r.track} roi {r.roi}: {r.w}x{r.h}, {r.n_tiles} tiles, q={r.quality} -> {path.name} ({note})")
+        if P.why_sent(r):
+            print(f"    sent because {P.why_sent(r)}")
         self.last_path = path
         return path
 

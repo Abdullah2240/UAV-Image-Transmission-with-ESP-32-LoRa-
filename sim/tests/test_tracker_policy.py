@@ -4,7 +4,7 @@ from pathlib import Path
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from policy import LIKELY, POSSIBLE, Policy, PolicyConfig, choose_sf  # noqa: E402
+from policy import LIKELY, POSSIBLE, RULE_LIKELY_MEAN, RULE_LIKELY_STRONG, RULE_POSSIBLE_MEAN, Policy, PolicyConfig, choose_sf  # noqa: E402
 from tracker import Detection, Tracker  # noqa: E402
 
 DT = 1 / 6  # 6 fps
@@ -62,8 +62,8 @@ def kinds(actions, kind):
     return [a for frame in actions for a in frame if a.kind == kind]
 
 
-# Three levels (docs/11): POSSIBLE = mean >= 0.5 over 3+ frames -> description + low-quality picture;
-# LIKELY = mean >= 0.65 over 5 frames, or one frame >= 0.85 -> a better picture once.
+# Three levels (docs/11): POSSIBLE = seen in 3 of 5 frames, mean >= 0.5 -> description + low-quality picture;
+# LIKELY = seen in 4 of 5, mean >= 0.65, or 2 of 3 frames >= 0.85 -> a better picture once.
 
 def levels(actions):
     return [(a.reason, a.level) for a in kinds(actions, "ROI")]
@@ -88,9 +88,35 @@ def test_possible_then_likely_sends_a_second_better_picture():
     assert acts[upgrade_frame][0].kind == "DETECT"  # the ground learns the new level with the picture
 
 
-def test_very_sure_frame_is_likely_at_once():
-    acts = run(Policy(), [[det(0, 0, conf=0.9)]])
-    assert [a.kind for a in acts[0]] == ["DETECT", "ROI"] and acts[0][1].level == LIKELY
+def test_one_very_sure_frame_waits_for_a_second():
+    acts = run(Policy(), [[det(0, 0, conf=0.9)]] * 2)
+    assert acts[0] == []
+    assert [a.kind for a in acts[1]] == ["DETECT", "ROI"] and acts[1][1].level == LIKELY
+
+
+def test_single_spike_among_weak_frames_is_not_likely():
+    frames = [[det(0, 0, conf=c)] for c in (0.4, 0.95, 0.4, 0.4, 0.4, 0.4, 0.4)]
+    assert LIKELY not in [lvl for _, lvl in levels(run(Policy(), frames))]
+
+
+def test_scattered_sightings_do_not_add_up():
+    seen = [[det(0, 0, conf=0.6)]]
+    assert kinds(run(Policy(), (seen + [[]] * 3) * 5), "ROI") == []  # 1 frame in 4
+
+
+def test_uncertain_frames_pull_the_average_down():
+    frames = [[det(0, 0, conf=c)] for c in (0.54, 0.38, 0.54, 0.38, 0.54, 0.38)]
+    assert kinds(run(Policy(), frames), "ROI") == []  # looked like three 54% sightings when 38% was hidden
+
+
+def test_picture_names_the_rule_and_score_that_triggered_it():
+    def first(conf, n=6):
+        return kinds(run(Policy(), [[det(0, 0, conf=conf)]] * n), "ROI")[0]
+    for conf, rule in ((0.55, RULE_POSSIBLE_MEAN), (0.9, RULE_LIKELY_STRONG)):
+        a = first(conf)
+        assert a.rule == rule and a.score == pytest.approx(conf)
+    up = kinds(run(Policy(), [[det(0, 0, conf=0.75)]] * 6, acks={3, 4, 5}), "ROI")
+    assert [a.rule for a in up] == [RULE_POSSIBLE_MEAN, RULE_LIKELY_MEAN]
 
 
 def test_low_confidence_never_sends():
@@ -115,12 +141,12 @@ def test_unacked_roi_is_resent_after_timeout_at_the_same_level():
 
 def test_much_better_view_triggers_resend_once_likely():
     frames = [[det(0, 0, conf=0.86, size=1.0)]] * 3 + [[det(0, 0, conf=0.99, size=2.2)]]
-    acts = run(Policy(), frames, acks={1})
+    acts = run(Policy(), frames, acks={2})
     assert levels(acts) == [("new", LIKELY), ("better_view", LIKELY)]
 
 
 def test_lost_track_is_reported_once():
-    acts = run(Policy(PolicyConfig(max_misses=3)), [[det(0, 0, conf=0.9)]] + [[]] * 6, acks={1})
+    acts = run(Policy(PolicyConfig(max_misses=3)), [[det(0, 0, conf=0.9)]] * 2 + [[]] * 6, acks={2})
     assert len(kinds(acts, "LOST")) == 1
 
 
@@ -145,6 +171,7 @@ def test_no_ack_retries_are_capped():
 def test_retry_timer_starts_when_sending_finishes():
     cfg = PolicyConfig(roi_ack_timeout_s=1.0)
     pol = Policy(cfg)
+    assert pol.step(-0.2, [det(0, 0, conf=0.9)]) == []
     first = pol.step(0.0, [det(0, 0, conf=0.9)])
     assert [a.kind for a in first] == ["DETECT", "ROI"]
     pol.on_roi_sent(1, 3.0)  # blocking send finished at t = 3 s, no ACK

@@ -64,11 +64,13 @@ The quality also drops automatically when the ground reports a weak signal (SNR 
 | Level | Rule (camera model's confidence) | Sent |
 |---|---|---|
 | Ignore | below the "possible" rule | nothing |
-| Possible person | average ≥ 50% over the last 3+ frames | position + description + **low-quality picture** |
-| Likely person | average ≥ 65% over the last 5 frames, or one frame ≥ 85% | **better picture** (once) |
+| Possible person | seen in 3 of the last 5 frames, average ≥ 50% | position + description + **low-quality picture** |
+| Likely person | seen in 4 of the last 5 frames, average ≥ 65%; or 2 of the last 3 frames ≥ 85% | **better picture** (once) |
 | Confirmed | the trained model on the laptop also finds a person | nothing extra: marked on the ground |
 
-Simulated mission (`sim/run_sim.py`, 10 runs per distance, balanced mode), three levels vs the earlier single rule (one frame ≥ 60% or 3 of 5 ≥ 40% → one picture):
+**Every picture says why it was sent** (17 Dec): ROI_INFO carries the rule, the occasion (new, resent, clearer view, raised from possible) and the score the rule saw; the gallery shows it as a sentence. The same day the rules were tightened: missed frames now count, one lucky frame is no longer enough for "likely", DETECT carries the average instead of the last frame, and the camera's detector passes on everything from 35% (it used to hide all below 55%, so the 50% rule never decided anything). Tested on the PC, **not yet built for or run on the board**.
+
+Simulated mission with the rules before 17 Dec (`sim/run_sim.py`, 10 runs per distance, balanced mode), three levels vs the earlier single rule (one frame ≥ 60% or 3 of 5 ≥ 40% → one picture):
 
 | Distance | People found | With a picture | Airtime | Picture data | First report after |
 |---|---|---|---|---|---|

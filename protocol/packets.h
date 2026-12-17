@@ -69,7 +69,8 @@ static inline size_t pkt_detect(uint8_t* b, uint8_t node, uint8_t seq, bool ack_
 }
 
 static inline size_t pkt_roi_info(uint8_t* b, uint8_t node, uint8_t seq, uint8_t track, uint8_t roi, uint16_t w,
-                                  uint16_t h, uint8_t tile, uint8_t codec, uint8_t quality, uint8_t n_tiles) {
+                                  uint16_t h, uint8_t tile, uint8_t codec, uint8_t quality, uint8_t n_tiles,
+                                  uint8_t rule, uint8_t reason, float score) {
   size_t n = pkt_head(b, PKT_ROI_INFO, false, node, seq);
   b[n++] = track;
   b[n++] = roi;
@@ -79,6 +80,8 @@ static inline size_t pkt_roi_info(uint8_t* b, uint8_t node, uint8_t seq, uint8_t
   b[n++] = codec;
   b[n++] = quality;
   b[n++] = n_tiles;
+  b[n++] = (uint8_t)((rule << 4) | (reason & 0x0F));  // why this picture was sent
+  b[n++] = (uint8_t)pkt_clamp(score * 100.0f, 0, 100);
   return n;
 }
 

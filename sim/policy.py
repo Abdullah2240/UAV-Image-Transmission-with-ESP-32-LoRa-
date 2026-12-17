@@ -1,8 +1,11 @@
 """Sender policy: what to transmit each frame (docs/01 section 6).
 
 - Three levels of certainty (docs/11), from the detector's confidence over the last frames:
-  POSSIBLE: mean >= possible_mean over at least possible_frames frames -> DETECT + low-quality ROI
-  LIKELY:   mean >= likely_mean over likely_frames frames, or one frame >= likely_single -> a better ROI (once)
+  POSSIBLE: seen in possible_seen of the last `window` frames, mean >= possible_mean -> DETECT + low-quality ROI
+  LIKELY:   seen in likely_seen of them, mean >= likely_mean, or strong_hits of the last strong_window frames
+            >= strong_conf -> a better ROI (once)
+  The mean is over the frames with a sighting; missed frames count through the "seen in" part.
+  Every ROI names the rule that triggered it and the score that rule saw (sent in ROI_INFO).
   A level is never lowered. The thresholds are placeholders until calibrated on the camera model's own scores.
 - Afterwards: metadata update every `update_every` frames, batched for all visible confirmed people.
 - Resend pixels only if the ROI was not acked in time, or a much better view appears.
@@ -15,6 +18,7 @@ from dataclasses import dataclass, field
 from tracker import Detection, Track, Tracker
 
 NONE, POSSIBLE, LIKELY = 0, 1, 2
+RULE_NONE, RULE_POSSIBLE_MEAN, RULE_LIKELY_MEAN, RULE_LIKELY_STRONG = range(4)  # same codes in ROI_INFO
 
 SF_FLOOR_DB = {7: -7.5, 8: -10.0, 9: -12.5, 10: -15.0, 11: -17.5, 12: -20.0}  # SX127x/SX126x demod floors
 
@@ -29,11 +33,14 @@ def choose_sf(snr_db: float, margin_db: float = 3.0) -> int:
 
 @dataclass
 class PolicyConfig:
+    window: int = 5                # frames looked at for the two averages
     possible_mean: float = 0.5
-    possible_frames: int = 3
+    possible_seen: int = 3
     likely_mean: float = 0.65
-    likely_frames: int = 5
-    likely_single: float = 0.85
+    likely_seen: int = 4
+    strong_conf: float = 0.85
+    strong_hits: int = 2           # one very sure frame is not enough: false alarms spike too
+    strong_window: int = 3
     update_every: int = 6          # frames between metadata updates per confirmed person
     roi_ack_timeout_s: float = 1.5
     max_roi_retries: int = 3       # NO_ACK resends per person before giving up on pixels
@@ -50,6 +57,8 @@ class Action:
     reason: str = ""               # ROI: new | upgrade | no_ack | better_view
     level: int = NONE              # ROI: POSSIBLE or LIKELY (decides the picture quality)
     det: Detection | None = None   # for ROI: the view to crop
+    rule: int = RULE_NONE          # ROI: the rule that triggered it
+    score: float = 0.0             # ROI: the confidence that rule saw
 
 
 @dataclass
@@ -58,6 +67,8 @@ class _State:
     since_update: int = 0
     roi_sent_t: float | None = None
     roi_acked: bool = False
+    rule: int = RULE_NONE          # rule that reached `level`, and its score
+    score: float = 0.0
     sent_conf: float = 0.0
     sent_size: float = 0.0
     retries: int = 0
@@ -82,22 +93,29 @@ class Policy:
             st.roi_acked = True
         self.pending_roi.discard(track_id)
 
-    def level(self, trk: Track) -> int:
+    def evaluate(self, trk: Track) -> tuple[int, int, float]:
+        """(level, rule, score) that the track's last frames support now."""
         c = self.cfg
         confs = list(trk.confs)
-        last = confs[-c.likely_frames:]
-        if confs[-1] >= c.likely_single or (len(last) >= c.likely_frames and sum(last) / len(last) >= c.likely_mean):
-            return LIKELY
-        last = confs[-max(c.possible_frames, c.likely_frames):]
-        if len(last) >= c.possible_frames and sum(last) / len(last) >= c.possible_mean:
-            return POSSIBLE
-        return NONE
+        strong = [x for x in confs[-c.strong_window:] if x >= c.strong_conf]
+        if len(strong) >= c.strong_hits:
+            return LIKELY, RULE_LIKELY_STRONG, sum(strong) / len(strong)
+        seen = [x for x in confs[-c.window:] if x > 0]
+        mean = sum(seen) / len(seen) if seen else 0.0
+        if len(seen) >= c.likely_seen and mean >= c.likely_mean:
+            return LIKELY, RULE_LIKELY_MEAN, mean
+        if len(seen) >= c.possible_seen and mean >= c.possible_mean:
+            return POSSIBLE, RULE_POSSIBLE_MEAN, mean
+        return NONE, RULE_NONE, mean
+
+    def level(self, trk: Track) -> int:
+        return self.evaluate(trk)[0]
 
     def _roi(self, trk: Track, st: _State, t: float, reason: str) -> Action:
         st.roi_sent_t, st.roi_acked = t, False
         st.sent_conf, st.sent_size = trk.last_det.conf, trk.last_det.size_m
         self.pending_roi.add(trk.id)
-        return Action("ROI", [trk.id], reason, level=st.level, det=trk.last_det)
+        return Action("ROI", [trk.id], reason, level=st.level, det=trk.last_det, rule=st.rule, score=st.score)
 
     def step(self, t: float, dets: list[Detection]) -> list[Action]:
         c = self.cfg
@@ -107,10 +125,10 @@ class Policy:
             if trk.misses:
                 continue
             st = self.state.setdefault(trk.id, _State())
-            lvl = self.level(trk)
+            lvl, rule, score = self.evaluate(trk)
             if lvl > st.level:  # first report, or possible -> likely: a (better) picture, sent with a DETECT
                 reason = "new" if st.level == NONE else "upgrade"
-                st.level, st.since_update, st.retries = lvl, 0, 0
+                st.level, st.rule, st.score, st.since_update, st.retries = lvl, rule, score, 0, 0
                 report.append(trk.id)
                 rois.append(self._roi(trk, st, t, reason))
                 continue

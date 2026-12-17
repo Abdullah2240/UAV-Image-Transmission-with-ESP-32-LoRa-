@@ -265,3 +265,15 @@ def test_rescaled_header_decodes_a_tile_encoded_at_that_quality(tmp_path):
     tile = Image.open(io.BytesIO(rebuilt + body20 + b"\xff\xd9"))
     tile.load()
     assert np.abs(np.asarray(tile.convert("RGB")).astype(int) - np.asarray(img).astype(int)).mean() < 20
+
+
+def test_gallery_says_which_rule_sent_the_picture(tmp_path):
+    import demo
+
+    st = demo.DemoStation(tmp_path)
+    for p in _roi_packets(_test_image()):
+        if isinstance(p, P.RoiInfo):
+            p.rule, p.reason, p.score = P.RULE_POSSIBLE_MEAN, P.REASON_NEW, 0.58
+        st.handle(p, -60.0, 9.0)
+    page = (tmp_path / "gallery.html").read_text(encoding="utf8")
+    assert "Sent because possible: average 58% over recent frames" in page and "possible person" in page

@@ -48,6 +48,22 @@ int merge_boxes(Box* boxes, int n, float iou_thr) {
   return kept;
 }
 
+int drop_contained(Box* boxes, int n, float frac) {
+  int kept = 0;
+  for (int i = 0; i < n; i++) {
+    bool keep = true;
+    for (int j = 0; j < kept && keep; j++) {
+      const Box &a = boxes[i], &b = boxes[j];
+      int w = (a.x + a.w < b.x + b.w ? a.x + a.w : b.x + b.w) - (a.x > b.x ? a.x : b.x);
+      int h = (a.y + a.h < b.y + b.h ? a.y + a.h : b.y + b.h) - (a.y > b.y ? a.y : b.y);
+      int small = a.w * a.h < b.w * b.h ? a.w * a.h : b.w * b.h;
+      keep = w <= 0 || h <= 0 || (float)w * h <= frac * small;
+    }
+    if (keep) boxes[kept++] = boxes[i];
+  }
+  return kept;
+}
+
 // ------------------------------------------------------------------ colour-contrast finder
 
 static constexpr int MAX_GRID = 80 * 60;  // VGA at 8 px cells; ~48 KB of static RAM (fits the AI-Thinker)

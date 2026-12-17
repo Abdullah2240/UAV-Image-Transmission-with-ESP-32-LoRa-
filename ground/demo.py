@@ -149,6 +149,7 @@ def write_gallery(out: Path, st: G.GroundStation, info: dict) -> Path:
                      f'<div class="meta"><span class="t">Person {c["track"]} &middot; {c["time"]} {badge}</span>'
                      f'<span class="m">{sw}{html.escape(desc) if desc else "no description"}</span>'
                      f'<span class="m">{c["w"]}&times;{c["h"]} px, {c["bytes"]} bytes, quality {c["q"]} &middot; {state}</span>'
+                     + (f'<span class="m">Sent because {html.escape(c["why"])}</span>' if c.get("why") else "")
                      + (f'<span class="m">{check}</span>' if check else "") + "</div></div>")
     body = f'<main>{"".join(cards)}</main>' if cards else '<div class="empty">Waiting for the first picture...</div>'
     page = PAGE.format(n=len(info["rois"]), people=len(info["tracks"]), signal=info["signal"],
@@ -156,6 +157,10 @@ def write_gallery(out: Path, st: G.GroundStation, info: dict) -> Path:
     path = out / "gallery.html"
     path.write_text(page, encoding="utf8")
     return path
+
+
+# The picture's own rule gives its level; the track's latest level may have risen since.
+_RULE_LEVEL = {P.RULE_POSSIBLE_MEAN: 1, P.RULE_LIKELY_MEAN: 2, P.RULE_LIKELY_STRONG: 2}
 
 
 class DemoStation(G.GroundStation):
@@ -196,7 +201,8 @@ class DemoStation(G.GroundStation):
             self.info["rois"].append(dict(track=r.track, file=f"{self.roi_stem(r.track, r.roi)}_x4.png", w=r.w, h=r.h, q=r.quality,
                                           bytes=self._bytes.get(key, 0), missing=list(self.last_missing),
                                           time=time.strftime("%H:%M:%S"), ground_conf=conf,
-                                          rgb=self._rgb.get(r.track), level=self.levels.get(r.track, 0)))
+                                          rgb=self._rgb.get(r.track), why=P.why_sent(r),
+                                          level=_RULE_LEVEL.get(r.rule, self.levels.get(r.track, 0))))
             write_gallery(self.out, self, self.info)
         return path
 
