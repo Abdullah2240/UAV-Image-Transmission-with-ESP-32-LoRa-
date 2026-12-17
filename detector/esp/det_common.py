@@ -53,14 +53,20 @@ def head_shapes():
     return [((IN_H + st - 1) // st, (IN_W + st - 1) // st) for st, _, _ in HEADS]
 
 
-def make_targets(boxes: np.ndarray):
+def make_targets(boxes: np.ndarray, n_heads: int | None = None):
     """boxes in input px -> per head an array gh x gw x 6: [obj, dx, dy, log_w, log_h, weight].
+
+    n_heads: for a model with only the first n_heads grids (the committed 2-grid model); the last of them then
+    also takes every bigger person, so nobody falls off the top.
 
     weight: 1 = learn this cell (person or background), 0 = ignore: every cell whose centre lies on a person (of
     any size: a big person's body must not be taught as background on the small-people grid), the cells around
     a person's centre, and tiny people."""
     out = []
-    for (st, anchor, (lo, hi)), (gh, gw) in zip(HEADS, head_shapes()):
+    n_heads = n_heads or len(HEADS)
+    for k, ((st, anchor, (lo, hi)), (gh, gw)) in enumerate(zip(HEADS[:n_heads], head_shapes()[:n_heads])):
+        if k == n_heads - 1:
+            hi = 1e9
         t = np.zeros((gh, gw, 6), np.float32)
         t[..., 5] = 1.0
         ccx, ccy = (np.arange(gw) + 0.5) * st, (np.arange(gh) + 0.5) * st

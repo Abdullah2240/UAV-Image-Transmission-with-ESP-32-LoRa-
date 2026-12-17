@@ -81,6 +81,11 @@ The cache is every `sar-practice` picture letterboxed to 4:3 and turned into cam
 random zoom has room; val 160x120), as `x` (pictures), `boxes` (x0 y0 x1 y1 in those pixels), `n` (boxes per
 picture), `src` (0 = AFO water, 1 = COCO everyday) and `names`. Training draws half its pictures from each.
 
+**Before using `sender_demo_det`: recalibrate the send rules.** Its detection cutoff (0.70) is above the policy's
+possible and likely averages (0.50, 0.65 in `sar_policy.h` `PolicyConfig`), so every person that passes gets a
+POSSIBLE picture and a LIKELY upgrade a frame later and the averaging rules decide nothing. Set `PolicyConfig` from
+this model's scores on real camera frames first (the firmware prints a warning at start until then).
+
 Firmware: env `sender_demo_det` (flag `USE_TFDET`, `firmware/src/sender/detector_tfdet.cpp`, model bytes in
 `tflm/person_det_model_data.cpp`). Copy `detector/results/esp_det/person_det_model_data.cpp` there after retraining.
 

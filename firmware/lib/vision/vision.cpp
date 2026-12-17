@@ -69,9 +69,10 @@ static float sigmoidf(float x) { return 1.0f / (1.0f + expf(-x)); }
 
 int decode_grid(const int8_t* out, const GridHead& hd, float thr, float sx, float sy, int frame_w, int frame_h,
                 Box* boxes, int n, int max_out) {
+  if (max_out <= 0) return 0;
   float logit_thr = logf(thr / (1.0f - thr));
   for (int gy = 0; gy < hd.gh; gy++)
-    for (int gx = 0; gx < hd.gw && n < max_out; gx++) {
+    for (int gx = 0; gx < hd.gw; gx++) {
       const int8_t* v = out + (gy * hd.gw + gx) * 5;
       float q[5];
       for (int k = 0; k < 5; k++) q[k] = (v[k] - hd.zero_point) * hd.scale;
@@ -87,7 +88,15 @@ int decode_grid(const int8_t* out, const GridHead& hd, float thr, float sx, floa
       x1 = x1 > frame_w ? frame_w : x1;
       y1 = y1 > frame_h ? frame_h : y1;
       if (x1 <= x0 || y1 <= y0) continue;
-      boxes[n++] = {x0, y0, x1 - x0, y1 - y0, sigmoidf(q[0])};
+      Box b = {x0, y0, x1 - x0, y1 - y0, sigmoidf(q[0])};
+      if (n < max_out) {
+        boxes[n++] = b;
+        continue;
+      }
+      int weakest = 0;  // full: keep the strongest max_out
+      for (int i = 1; i < n; i++)
+        if (boxes[i].conf < boxes[weakest].conf) weakest = i;
+      if (b.conf > boxes[weakest].conf) boxes[weakest] = b;
     }
   return n;
 }

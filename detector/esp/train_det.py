@@ -131,17 +131,18 @@ def augment(img, boxes, rng, closeup=0.0):
 class Batches:
     """Balanced batches: half from the water pictures (AFO), half from everyday photos (COCO), built in threads."""
 
-    def __init__(self, cache, batch, steps, seed, workers=5, closeup=0.5):
+    def __init__(self, cache, batch, steps, seed, workers=5, closeup=0.5, n_heads=len(D.HEADS)):
         self.x, self.n, self.src = cache["x"], cache["n"], cache["src"]
         self.off = np.concatenate([[0], np.cumsum(self.n)])
         self.boxes = cache["boxes"]
         self.by_src = [np.nonzero(self.src == s)[0] for s in (0, 1)]
         self.batch, self.steps, self.seed, self.workers, self.closeup = batch, steps, seed, workers, closeup
+        self.n_heads = n_heads
 
     def _one(self, i, rng):
         img, b = augment(self.x[i], self.boxes[self.off[i]:self.off[i + 1]], rng,
                          self.closeup if self.src[i] == 1 else 0.0)  # close-ups from everyday photos only
-        return to_float_input(img)[..., None], D.make_targets(b)
+        return to_float_input(img)[..., None], D.make_targets(b, self.n_heads)
 
     def epoch(self, ep):
         import queue
@@ -158,13 +159,21 @@ class Batches:
                     todo.pop()
                 idx = np.concatenate([rng.choice(s, self.batch // 2) for s in self.by_src])
                 items = [self._one(i, rng) for i in idx]
-                q.put((np.stack([a for a, _ in items]), [np.stack([t[h] for _, t in items]) for h in range(len(D.HEADS))]))
+                q.put((np.stack([a for a, _ in items]), [np.stack([t[h] for _, t in items]) for h in range(self.n_heads)]))
 
         ts = [threading.Thread(target=work, args=(w,), daemon=True) for w in range(self.workers)]
         for t in ts:
             t.start()
         for _ in range(self.steps):
             yield q.get()
+
+
+def stop_time(hhmm: str, now):
+    """'HH:MM' -> the next such moment after `now` (a datetime): tomorrow if that time today has passed."""
+    import datetime as dt
+    hh, mm = map(int, hhmm.split(":"))
+    stop = now.replace(hour=hh, minute=mm, second=0, microsecond=0)
+    return stop + dt.timedelta(days=1) if stop <= now else stop
 
 
 def make_loss(tf):
@@ -279,7 +288,8 @@ def main():
         print(f"int8 flatbuffer {len(tfl):,} B, arena estimate {arena_estimate(tfl):,} B, ops {op_names(tfl)}")
         return
 
-    batches = Batches(train, a.batch, a.steps, a.seed, workers=a.workers, closeup=a.closeup)
+    n_heads = len(model.outputs)  # 2 for the committed model, 3 for a fresh one
+    batches = Batches(train, a.batch, a.steps, a.seed, workers=a.workers, closeup=a.closeup, n_heads=n_heads)
     sched = keras.optimizers.schedules.CosineDecay(a.lr, max(1, a.epochs * a.steps), alpha=0.05)  # --epochs 0: export only
     opt = keras.optimizers.Adam(sched)
     loss = make_loss(tf)
@@ -310,9 +320,8 @@ def main():
     stop = None
     if a.stop_at:
         import datetime as dt
-        hh, mm = map(int, a.stop_at.split(":"))
-        now = dt.datetime.now()
-        stop = now.replace(hour=hh, minute=mm, second=0).timestamp()
+        stop = stop_time(a.stop_at, dt.datetime.now()).timestamp()
+        print(f"will stop before an epoch that would end after {dt.datetime.fromtimestamp(stop):%a %H:%M}", flush=True)
     done_epochs = 0
     for ep in range(a.epochs):
         if stop and time.time() + (time.time() - t0) / max(ep, 1) > stop:
@@ -320,7 +329,7 @@ def main():
             break
         if not power_ok():
             break
-        te, sums = time.time(), np.zeros(len(D.HEADS))
+        te, sums = time.time(), np.zeros(n_heads)
         for k, (x, targets) in enumerate(batches.epoch(ep)):
             sums += [float(v) for v in step(tf.constant(x), [tf.constant(t) for t in targets])]
         print(f"epoch {ep + 1}/{a.epochs}: loss " + " ".join(f"s{st} {v / a.steps:.3f}" for (st, _, _), v in zip(D.HEADS, sums)) + "  "
@@ -329,6 +338,9 @@ def main():
         Path(a.out).mkdir(parents=True, exist_ok=True)
         model.save(str(Path(a.out) / "model.keras"))  # checkpoint: a power cut loses at most one epoch
 
+    if done_epochs == 0 and not a.init:
+        # Nothing trained (stopped at once by --stop-at or power): never overwrite a good model with random weights.
+        raise SystemExit("no epoch ran and no --init model: nothing exported")
     out = Path(a.out)
     out.mkdir(parents=True, exist_ok=True)
     model.save(str(out / "model.keras"))
