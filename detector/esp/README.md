@@ -56,3 +56,32 @@ TensorFlow on native Windows uses the CPU only. That is enough for this model.
 4. Choose the threshold `DET_PERSON_MIN` in `detector_tflm.cpp` (now 0.55) from the precision/recall table in `metrics.json`.
 
 Tests (no TensorFlow needed): `python -m pytest detector/esp/tests`.
+
+## One-pass detector with boxes of any size (`train_det.py`, Dec 2026)
+
+The classifier above can only answer "person in this square?", so the firmware asks it about the four quarters of
+the frame and the whole frame: a person is reported as a whole quarter, and their position is a quarter centre.
+The detector replaces that with one model run over the whole frame that returns a box per person, of their size.
+
+- input 160x120 grey (the VGA frame shrunk 4x by block averages), int8, same quantisation as the classifier
+- output two raw int8 grids, 5 values per cell (objectness logit, x and y offset logits in the cell, log width and
+  log height over the head's anchor): stride 8 (20x15, anchor 16 px, people under 40 px tall in the input) and
+  stride 16 (10x8, anchor 48 px, closer people). The firmware does the sigmoid/exp and the overlap merge
+  (`vision::decode_grid` + `vision::merge_boxes`, host-tested)
+- only Conv2D and DepthwiseConv2D: no new op to register
+- 74k parameters, 9.6 M MACs per frame (old classifier: 7.2 M per check, 5-7 checks per frame), ~118 KB int8 flatbuffer, arena estimate 77 KB (fits the 110 KB ESP-NN arena); estimated ~140 ms per frame at 160 MHz
+
+```
+python detector/esp/train_det.py --cache <dir> --epochs 40 --steps 500   # cache: train.npz / val.npz, see below
+python detector/esp/eval_det.py --cache <dir> --data detector/data/sar-practice --new detector/results/esp_det/model.tflite
+python detector/esp/eval_det.py --photos <camera JPEGs> --sheet <out.jpg> --new detector/results/esp_det/model.tflite
+```
+
+The cache is every `sar-practice` picture letterboxed to 4:3 and turned into camera grey once (train 192x144, so
+random zoom has room; val 160x120), as `x` (pictures), `boxes` (x0 y0 x1 y1 in those pixels), `n` (boxes per
+picture), `src` (0 = AFO water, 1 = COCO everyday) and `names`. Training draws half its pictures from each.
+
+Firmware: env `sender_demo_det` (flag `USE_TFDET`, `firmware/src/sender/detector_tfdet.cpp`, model bytes in
+`tflm/person_det_model_data.cpp`). Copy `detector/results/esp_det/person_det_model_data.cpp` there after retraining.
+
+Results: see `detector/results/esp_det/` once trained (model_info.json, eval.json).

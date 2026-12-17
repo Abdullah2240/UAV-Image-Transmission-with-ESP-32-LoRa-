@@ -257,6 +257,23 @@ static void test_vision() {
   n = vision::drop_contained(q, 3, 0.6f);  // the patch lies in the first quarter; the other quarter stays
   CHECK(n == 2 && q[0].conf == 0.9f && q[1].conf == 0.6f);
 
+  {  // one-pass detector grid: one sure cell becomes one box in frame px, the rest stay below the threshold
+    int8_t g[2 * 2 * 5];
+    for (int i = 0; i < 4; i++) {
+      int8_t* v = g + i * 5;
+      v[0] = -50;  // logit -5 at scale 0.1
+      v[1] = v[2] = v[3] = v[4] = 0;
+    }
+    g[3 * 5 + 0] = 30;  // cell (1,1): logit 3 -> 0.95; offsets 0.5; w = h = anchor
+    vision::GridHead head = {2, 2, 8, 16.0f, 0.1f, 0};
+    vision::Box out[4];
+    int k = vision::decode_grid(g, head, 0.35f, 4.0f, 4.0f, 640, 480, out, 0, 4);
+    CHECK(k == 1);
+    if (k == 1) CHECK(out[0].x == 16 && out[0].y == 16 && out[0].w == 64 && out[0].h == 64 && fabsf(out[0].conf - 0.9526f) < 0.01f);
+    CHECK(vision::decode_grid(g, head, 0.96f, 4.0f, 4.0f, 640, 480, out, 0, 4) == 0);
+    CHECK(vision::decode_grid(g, head, 0.35f, 4.0f, 4.0f, 640, 480, out, 4, 4) == 4);  // full: nothing added
+  }
+
   static uint8_t img[160 * 120 * 2];
   vision::SaliencyConfig cfg;
   vision::Box out[4];

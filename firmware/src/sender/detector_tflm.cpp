@@ -4,7 +4,7 @@
 // so regions are proposed first and each is checked:
 //   candidates = colour-contrast regions (lib/vision) + a 2x2 grid of the frame (so dull-coloured people are not missed)
 //   each candidate -> square crop -> 96x96 grey -> model -> keep if P(person) >= DET_PERSON_MIN
-#ifdef USE_TFLM
+#if defined(USE_TFLM) && !defined(USE_TFDET)  // USE_TFDET: the one-pass detector replaces this one
 #include <Arduino.h>
 #ifndef TFLM_ESP_NN
 #include <TensorFlowLite_ESP32.h>

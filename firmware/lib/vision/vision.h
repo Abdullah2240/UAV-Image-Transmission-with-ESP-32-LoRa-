@@ -23,6 +23,20 @@ int merge_boxes(Box* boxes, int n, float iou_thr = 0.5f);
 // After merge_boxes (sorted by confidence): drops a box when more than frac of the smaller one lies in a kept box.
 int drop_contained(Box* boxes, int n, float frac);
 
+// One output grid of the one-pass person detector (detector/esp/train_det.py): gh x gw cells, five int8 values per
+// cell (objectness logit, x and y offset logits inside the cell, log width and log height over `anchor`).
+struct GridHead {
+  int gw, gh, stride;   // grid size and cell size in model-input px
+  float anchor;         // box size, in model-input px, that log w = log h = 0 stands for
+  float scale;          // int8 output quantisation
+  int zero_point;
+};
+
+// Appends to boxes[n..] every cell whose person probability is >= thr, as a box in frame px: model-input px times
+// sx, sy, clipped to frame_w x frame_h. Returns the new count (at most max_out). Run merge_boxes afterwards.
+int decode_grid(const int8_t* out, const GridHead& head, float thr, float sx, float sy, int frame_w, int frame_h,
+                Box* boxes, int n, int max_out);
+
 struct SaliencyConfig {
   int cell = 8;               // px per grid cell
   int threshold = 60;         // colour distance (0-255 per channel, max over channels) from the frame background

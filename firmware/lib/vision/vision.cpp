@@ -1,5 +1,6 @@
 #include "vision.h"
 
+#include <math.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -62,6 +63,32 @@ int drop_contained(Box* boxes, int n, float frac) {
     if (keep) boxes[kept++] = boxes[i];
   }
   return kept;
+}
+
+static float sigmoidf(float x) { return 1.0f / (1.0f + expf(-x)); }
+
+int decode_grid(const int8_t* out, const GridHead& hd, float thr, float sx, float sy, int frame_w, int frame_h,
+                Box* boxes, int n, int max_out) {
+  float logit_thr = logf(thr / (1.0f - thr));
+  for (int gy = 0; gy < hd.gh; gy++)
+    for (int gx = 0; gx < hd.gw && n < max_out; gx++) {
+      const int8_t* v = out + (gy * hd.gw + gx) * 5;
+      float q[5];
+      for (int k = 0; k < 5; k++) q[k] = (v[k] - hd.zero_point) * hd.scale;
+      if (q[0] < logit_thr) continue;
+      float lw = q[3] < -4 ? -4 : (q[3] > 4 ? 4 : q[3]), lh = q[4] < -4 ? -4 : (q[4] > 4 ? 4 : q[4]);
+      float cx = (gx + sigmoidf(q[1])) * hd.stride, cy = (gy + sigmoidf(q[2])) * hd.stride;
+      float w = hd.anchor * expf(lw), h = hd.anchor * expf(lh);
+      int x0 = (int)((cx - w / 2) * sx), y0 = (int)((cy - h / 2) * sy);
+      int x1 = (int)((cx + w / 2) * sx + 0.5f), y1 = (int)((cy + h / 2) * sy + 0.5f);
+      x0 = x0 < 0 ? 0 : x0;
+      y0 = y0 < 0 ? 0 : y0;
+      x1 = x1 > frame_w ? frame_w : x1;
+      y1 = y1 > frame_h ? frame_h : y1;
+      if (x1 <= x0 || y1 <= y0) continue;
+      boxes[n++] = {x0, y0, x1 - x0, y1 - y0, sigmoidf(q[0])};
+    }
+  return n;
 }
 
 // ------------------------------------------------------------------ colour-contrast finder
