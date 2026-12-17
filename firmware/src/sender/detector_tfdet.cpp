@@ -16,9 +16,10 @@
 #include "vision.h"
 #include "camlog.h"  // last: routes Serial to the camera log
 
-// Kept from 35%: the policy (sar_policy.h) decides on averages over frames, so it must see uncertain sightings too.
-// Must stay below the policy's possible_mean.
-#define DET_MIN 0.35f
+// 0.70 gives 0.33 false boxes per picture on the test set (eval_det.py; 0.35 would give ~6). This model's scores
+// sit higher than the old classifier's, so the policy thresholds (sar_policy.h, 50/65/85%) need recalibrating
+// from its scores before relying on the levels.
+#define DET_MIN 0.70f
 #define DET_MARGIN 0.10f    // context around each box, per side, so the picture shows the whole person
 #define IN_W 160
 #define IN_H 120

@@ -84,4 +84,17 @@ picture), `src` (0 = AFO water, 1 = COCO everyday) and `names`. Training draws h
 Firmware: env `sender_demo_det` (flag `USE_TFDET`, `firmware/src/sender/detector_tfdet.cpp`, model bytes in
 `tflm/person_det_model_data.cpp`). Copy `detector/results/esp_det/person_det_model_data.cpp` there after retraining.
 
-Results: see `detector/results/esp_det/` once trained (model_info.json, eval.json).
+Results on the 1,730 `sar-practice` test pictures (8,193 people), both models int8 as the firmware runs them;
+found = a reported box contains the person's centre (generous to the quarters); old scheme without its colour
+patches. Full tables per cutoff in `detector/results/esp_det/eval.json`.
+
+| At most this many false boxes per picture | Old: quarters + whole | New: one pass | New, box also tight (IoU >= 0.3) |
+|---|---|---|---|
+| 0.1 | 5% | 17% | 14% |
+| 0.25 | 15% (water 5%, everyday 54%) | 29% (water 36%, everyday 2%) | 24% |
+| 0.5 | 35% (water 26%, everyday 69%) | 41% (water 50%, everyday 4%) | 36% |
+
+The new model is far better on small people in water seen from above, and a box of their size replaces a quarter.
+It is poor on everyday photos and people taller than 160 px (close to the camera): 4% vs 73% at 0.25 false boxes.
+On the 13 indoor close-up camera photos (faces filling the frame, glare) neither does well. Next: more training
+with close, big, indoor people (the user's camera photos, labelled) before it replaces the classifier in the demo.

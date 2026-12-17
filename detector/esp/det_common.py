@@ -16,7 +16,8 @@ from esp_common import rgb_to_camera_grey
 
 IN_W, IN_H = 160, 120            # model input: the VGA frame shrunk 4x
 # (stride, anchor height in input px, people assigned to this head: height range in input px)
-HEADS = ((8, 16.0, (0.0, 40.0)), (16, 48.0, (40.0, 1e9)))
+# People 32-48 px tall are taught to both heads, so neither has a blind band at the hand-over.
+HEADS = ((8, 16.0, (0.0, 48.0)), (16, 48.0, (32.0, 1e9)))
 MIN_BOX_PX = 3.0                 # smaller people are not learned (and not punished as background either)
 
 
@@ -50,12 +51,17 @@ def head_shapes():
 def make_targets(boxes: np.ndarray):
     """boxes in input px -> per head an array gh x gw x 6: [obj, dx, dy, log_w, log_h, weight].
 
-    weight: 1 = learn this cell (person or background), 0 = ignore (tiny person, or the cells around a person's
-    centre, which partly show the person and must not be taught as background)."""
+    weight: 1 = learn this cell (person or background), 0 = ignore: every cell whose centre lies on a person (of
+    any size: a big person's body must not be taught as background on the small-people grid), the cells around
+    a person's centre, and tiny people."""
     out = []
     for (st, anchor, (lo, hi)), (gh, gw) in zip(HEADS, head_shapes()):
         t = np.zeros((gh, gw, 6), np.float32)
         t[..., 5] = 1.0
+        ccx, ccy = (np.arange(gw) + 0.5) * st, (np.arange(gh) + 0.5) * st
+        for x0, y0, x1, y1 in boxes:
+            on = (ccy[:, None] >= y0) & (ccy[:, None] <= y1) & (ccx[None, :] >= x0) & (ccx[None, :] <= x1)
+            t[..., 5][on] = 0.0
         for x0, y0, x1, y1 in boxes:
             x0, y0, x1, y1 = max(x0, 0), max(y0, 0), min(x1, IN_W), min(y1, IN_H)
             w, h = x1 - x0, y1 - y0

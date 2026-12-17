@@ -103,7 +103,7 @@ FW_CPP = ROOT / "firmware" / "src" / "sender" / "tflm" / "person_det_model_data.
 @pytest.mark.skipif(not MODEL.exists(), reason="no trained detector in detector/results/esp_det")
 def test_firmware_holds_the_trained_model_and_it_fits():
     data = MODEL.read_bytes()
-    assert C.read_c_array(FW_CPP.read_text()) == data
+    assert C.read_c_array(FW_CPP.read_text().replace("g_person_det_model", "g_person_detect_model")) == data
     assert set(C.op_names(data)) <= FIRMWARE_OPS
     assert C.input_quant(data) == (pytest.approx(1 / 127.5, rel=1e-3), -1)
     assert C.arena_estimate(data) <= 110 * 1024

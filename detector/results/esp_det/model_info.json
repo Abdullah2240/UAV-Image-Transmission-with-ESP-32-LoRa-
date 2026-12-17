@@ -1,0 +1,21 @@
+{
+  "params": 73858,
+  "macs": 9557280,
+  "old_classifier_macs": 7157888,
+  "est_ms_per_frame": 138,
+  "flatbuffer_bytes": 123288,
+  "arena_estimate_bytes": 76800,
+  "ops": [
+    "CONV_2D",
+    "DEPTHWISE_CONV_2D"
+  ],
+  "input_scale": 0.007843137718737125,
+  "input_zero_point": -1,
+  "epochs": 52,
+  "epochs_planned": 64,
+  "steps": 300,
+  "batch": 64,
+  "train_minutes": 33.1,
+  "val_pictures": 1730,
+  "history": "40 rounds x 500 batches of 64 (23.8 min, M3 Pro CPU, 6 threads), then 12 more rounds with the fixed background targets (9 min); stopped at round 12 of 24 because the Mac was on battery at 16%"
+}

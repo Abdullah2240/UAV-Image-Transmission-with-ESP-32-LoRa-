@@ -256,7 +256,7 @@ def main():
         return
 
     batches = Batches(train, a.batch, a.steps, a.seed)
-    sched = keras.optimizers.schedules.CosineDecay(a.lr, a.epochs * a.steps, warmup_target=None, alpha=0.05)
+    sched = keras.optimizers.schedules.CosineDecay(a.lr, max(1, a.epochs * a.steps), alpha=0.05)  # --epochs 0: export only
     opt = keras.optimizers.Adam(sched)
     loss = make_loss(tf)
 
