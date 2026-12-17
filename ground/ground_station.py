@@ -35,6 +35,10 @@ def colour_fix(img: "Image.Image") -> "Image.Image":
                                for ch, g in zip(img.split(), COLOUR_GAIN)])
 EOI = b"\xff\xd9"
 
+# The laptop's second opinion calls a picture a person from this score. Set on 17 Dec for plain YOLO11m: it scores small
+# people low (most under 0.25) but no empty camera picture above 0.03, so 0.10 finds 21 of 37 camera people, 0 of 17 false.
+VERIFY_PERSON_MIN = 0.10
+
 
 def parse_line(line: str):
     """Packet lines (protocol/LINE.md) -> (rssi, snr, packet); other lines -> None. Bad packets raise ValueError.
@@ -269,7 +273,7 @@ class GroundStation:
         note = "no header yet" if hdr is None else f"missing tiles {self.last_missing}" if self.last_missing else "complete"
         conf = self.verifier(canvas) if self.verifier else float("nan")
         if self.verifier:
-            note += f", ground detector person conf {conf:.2f}"
+            note += f", ground detector person conf {conf:.2f} ({'person' if conf >= VERIFY_PERSON_MIN else 'probably not'})"
         with open(self._rois, "a", newline="") as f:
             csv.writer(f).writerow([r.track, r.roi, r.w, r.h, r.quality, r.n_tiles, len(self.last_missing), r.rule, r.reason,
                                     round(r.score, 2), f"{conf:.3f}"])
@@ -291,7 +295,7 @@ def yolo_verifier(weights: str):
         up = img.resize((max(1, round(img.width * s)), 256), Image.BICUBIC)
         canvas = Image.new("RGB", (max(320, up.width), 320), (114, 114, 114))
         canvas.paste(up, ((canvas.width - up.width) // 2, 32))
-        r = model.predict(canvas, imgsz=320, conf=0.01, classes=[0], verbose=False)[0]
+        r = model.predict(canvas, imgsz=320, conf=0.001, classes=[0], verbose=False)[0]
         return float(r.boxes.conf.max()) if len(r.boxes) else 0.0
 
     return check

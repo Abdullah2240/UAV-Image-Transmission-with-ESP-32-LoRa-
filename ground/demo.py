@@ -8,7 +8,7 @@ What it does:
  2. finds the Uno + LoRa Shield on any COM port (it prints "MODEM ..." status lines) and keeps an eye on the
     camera-to-Uno wire
  3. receives packets from the gateway, rebuilds the pictures, and writes a gallery page that refreshes itself
- 4. if a trained model is in detector/results/sar_yolo11n/best.pt, double-checks every picture with it
+ 4. double-checks every picture with the best person model found in detector/data/models (see TRAINED_CHOICES)
 Everything of one run goes to ground/out/demo_<date>_<time>/.
 Gateway password: set LG01_PASSWORD, otherwise the factory default is tried and then you are asked.
 """
@@ -30,7 +30,11 @@ sys.path.insert(0, str(HERE))
 import ground_station as G  # noqa: E402
 import packets as P  # noqa: E402
 
-TRAINED = HERE.parent / "detector" / "results" / "sar_yolo11n" / "best.pt"
+MODELS = HERE.parent / "detector" / "data" / "models"
+# Plain YOLO11m first: it ranked the camera's own pictures best on 17 Dec (detector/results/verify_yolo11m/README.md).
+# The fine-tuned verify_yolo11m.pt is not listed: it called 10 of 17 empty camera pictures a person. Use --verify to try it.
+TRAINED_CHOICES = [MODELS / "yolo11m.pt", HERE.parent / "detector" / "results" / "practice_afo_coco" / "best.pt"]
+TRAINED = next((p for p in TRAINED_CHOICES if p.exists()), TRAINED_CHOICES[0])
 
 
 def say(msg: str) -> None:
@@ -139,7 +143,7 @@ def write_gallery(out: Path, st: G.GroundStation, info: dict) -> Path:
         sw = f'<span class="swatch" style="background:{c["rgb"]}"></span>' if c.get("rgb") else ""
         check = ""
         if c["ground_conf"] is not None:
-            check = (f'<span class="ok">trained model: person ({c["ground_conf"]:.0%})</span>' if c["ground_conf"] >= 0.25
+            check = (f'<span class="ok">trained model: person ({c["ground_conf"]:.0%})</span>' if c["ground_conf"] >= G.VERIFY_PERSON_MIN
                      else f'<span class="warn">trained model: probably not a person ({c["ground_conf"]:.0%})</span>')
         state = ('<span class="ok">complete</span>' if not c["missing"]
                  else f'<span class="warn">{len(c["missing"])} piece(s) lost</span>')
