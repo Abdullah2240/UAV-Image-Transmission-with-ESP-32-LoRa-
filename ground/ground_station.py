@@ -46,11 +46,32 @@ def verify_cutoff(weights: str) -> float:
     return VERIFY_CUTOFFS.get(Path(weights).name, 0.25)
 
 
+DETECT_AIR_S = 0.046  # a 13-byte DETECT on air at SF7 (protocol/SPEC.md): the least delay any detection can have
+CAM_WRAP_S = 6553.6  # the camera's 0.1 s counter (16 bits) starts again after this
+
+
+def split_arrival(line: str) -> tuple[float | None, str]:
+    """'@<laptop unix time> <line>' (how session.log stores arrival times since 17 Dec) -> (time, line).
+    Lines without the stamp (older recordings) give (None, line)."""
+    if line.startswith("@"):
+        stamp, _, rest = line.partition(" ")
+        try:
+            return float(stamp[1:]), rest
+        except ValueError:
+            pass
+    return None, line
+
+
+def clock(t: float | None) -> str:
+    return time.strftime("%H:%M:%S", time.localtime(t)) + f".{int(t * 1000) % 1000:03d}" if t else ""
+
+
 def parse_line(line: str):
     """Packet lines (protocol/LINE.md) -> (rssi, snr, packet); other lines -> None. Bad packets raise ValueError.
 
     'PKT <rssi> <snr> <hex>' comes from a ground receiver; 'TX <hex>' comes straight from the drone (wired test).
     """
+    _, line = split_arrival(line)
     parts = line.strip().split()
     if len(parts) == 4 and parts[0] == "PKT":
         rssi, snr, hexdata = float(parts[1]), float(parts[2]), parts[3]
@@ -147,27 +168,56 @@ class GroundStation:
         self.last_missing: list[int] = []
         self.last_path: Path | None = None
         self.origin: tuple[float, float] | None = None
-        self._det = self.out / "detections.csv"
-        if not self._det.exists():
-            self._det.write_text("t_s,track,class,conf,east_m,north_m,vx,vy,w_m,h_m,rssi_dbm,snr_db\n")
+        self._det = self._table("detections", "t_s,track,class,conf,east_m,north_m,vx,vy,w_m,h_m,rssi_dbm,snr_db,"
+                                              "rx_time,delay_s\n")
+        # When things arrived (laptop clock) and how late. The camera has no real clock, only seconds since it
+        # started, so its clock is lined up with the laptop's on the fastest detection seen: delay_s is the extra
+        # time a packet took compared with that fastest one, plus the fastest one's own airtime.
+        self.now: float | None = None  # arrival time of the packet being handled
+        self._cam_last = self._cam_wrap = self._offset = None
+        self.first_seen: dict[int, float] = {}  # track -> laptop time of its first DETECT this session
+        self._rx_first: dict[tuple, float] = {}
+        self._rx_last: dict[tuple, float] = {}
+        self.last_timing: dict = {}
+        self.last_conf: float | None = None
         self.described: dict[int, str] = {}  # track -> "red, lying down"
         self.levels: dict[int, int] = {}  # track -> certainty level from DETECT (1 possible, 2 likely)
         self.session = 0  # +1 at every HELLO: a restarted drone reuses track and roi numbers
         self._people = self.out / "people.csv"
         if not self._people.exists():
             self._people.write_text("track,colour,rgb,pose\n")
-        header = "track,roi,w,h,quality,n_tiles,missing,rule,reason,score,ground_conf\n"
-        self._rois = self.out / "rois.csv"
-        if self._rois.exists() and self._rois.open(encoding="utf8").readline() != header:
-            self._rois = self.out / "rois_v2.csv"  # an older rois.csv has fewer columns: never mix the two
-        if not self._rois.exists():
-            self._rois.write_text(header)
+        self._rois = self._table("rois", "track,roi,w,h,quality,n_tiles,missing,rule,reason,score,ground_conf,"
+                                         "rx_first,rx_done,on_air_s,after_first_seen_s\n")
+
+    def _table(self, name: str, header: str) -> Path:
+        """name.csv, or name_v2.csv, name_v3.csv... when an older table with other columns is already there: rows of
+        different versions are never mixed under one header."""
+        path, n = self.out / f"{name}.csv", 1
+        while path.exists() and path.open(encoding="utf8").readline() != header:
+            n += 1
+            path = self.out / f"{name}_v{n}.csv"
+        if not path.exists():
+            path.write_text(header)
+        return path
+
+    def delay(self, t_s: float) -> float | None:
+        """Estimated seconds between the camera's time stamp t_s and arrival (self.now), see __init__."""
+        if self.now is None:
+            return None
+        if self._cam_last is not None and t_s < self._cam_last - CAM_WRAP_S / 2:
+            self._cam_wrap = (self._cam_wrap or 0.0) + CAM_WRAP_S
+        self._cam_last = t_s
+        off = self.now - (t_s + (self._cam_wrap or 0.0))
+        self._offset = off if self._offset is None else min(self._offset, off)
+        return off - self._offset + DETECT_AIR_S
 
     def _complete(self, key) -> bool:
         info = self.infos.get(key)
         return info is not None and len(self.buffers.get(key, {})) >= info.n_tiles
 
-    def handle(self, p, rssi: float, snr: float) -> None:
+    def handle(self, p, rssi: float, snr: float, t_rx: float | None = None) -> None:
+        """t_rx: laptop time the packet arrived (now if not given; from the recording when replaying)."""
+        self.now = t_rx if t_rx is not None else time.time()
         if isinstance(p, P.Hello):
             # The drone restarted: its track and roi numbers start again at 1 and 0, so pictures already finished
             # under those numbers must not hide the new ones.
@@ -178,6 +228,10 @@ class GroundStation:
             self.buffers.clear()
             self.described.clear()
             self.levels.clear()
+            self.first_seen.clear()
+            self._rx_first.clear()
+            self._rx_last.clear()
+            self._cam_last = self._cam_wrap = self._offset = None  # a restarted camera starts its clock at 0
             self.origin = (p.lat, p.lon)
             print(f"HELLO node {p.node}: origin {p.lat:.6f},{p.lon:.6f} SF{p.sf} frame {p.frame_w}x{p.frame_h}")
         elif isinstance(p, P.Hdr):
@@ -193,6 +247,7 @@ class GroundStation:
             if key == self.current or key in self.done:
                 return  # repeated in a resend round
             self.finish_roi()
+            self._rx_first.setdefault(key, self.now)
             self.infos[key], self.current = p, key
             if self._complete(key):
                 self.finish_roi()
@@ -201,18 +256,23 @@ class GroundStation:
             if key in self.done:
                 return
             self.buffers.setdefault(key, {})[p.index] = p.data
+            self._rx_first.setdefault(key, self.now)
+            self._rx_last[key] = self.now
             if key == self.current and self._complete(key):
                 self.finish_roi()
         elif isinstance(p, P.Detect):
+            d = self.delay(p.t_s)
             with open(self._det, "a", newline="") as f:
                 w = csv.writer(f)
                 for q in p.people:
                     self.levels[q.track] = q.cls
+                    self.first_seen.setdefault(q.track, self.now)
                     w.writerow([p.t_s, q.track, q.cls, round(q.conf, 3), q.east_m, q.north_m, q.vx, q.vy, q.w_m, q.h_m,
-                                rssi, snr])
+                                rssi, snr, clock(self.now), "" if d is None else round(d, 3)])
                     lvl = {1: " POSSIBLE", 2: " LIKELY"}.get(q.cls, "")
+                    late = f", arrived {clock(self.now)} ~{d:.2f} s after the camera saw it" if d is not None else ""
                     print(f"DETECT{lvl} t={p.t_s:.1f}s track {q.track} conf {q.conf:.2f} at E{q.east_m:+.1f} N{q.north_m:+.1f} m "
-                          f"(rssi {rssi:.0f} dBm, snr {snr:.1f} dB)")
+                          f"(rssi {rssi:.0f} dBm, snr {snr:.1f} dB{late})")
         elif isinstance(p, P.Describe):
             colour = P.colour_name(p.rgb)
             pose = {P.POSE_UPRIGHT: "upright", P.POSE_LYING: "lying down"}.get(p.pose, "posture unclear")
@@ -281,14 +341,27 @@ class GroundStation:
         canvas.resize((r.w * 4, r.h * 4), Image.NEAREST).save(self.out / f"{stem}_x4.png")
         note = "no header yet" if hdr is None else f"missing tiles {self.last_missing}" if self.last_missing else "complete"
         conf = self.verifier(canvas) if self.verifier else float("nan")
+        self.last_conf = conf if self.verifier else None
+        first = self._rx_first.pop(key, None)
+        done = self._rx_last.pop(key, first)
+        seen = self.first_seen.get(r.track)
+        self.last_timing = dict(rx_first=first, rx_done=done,
+                                on_air_s=done - first if first is not None and done is not None else None,
+                                after_first_seen_s=done - seen if seen is not None and done is not None else None)
         if self.verifier:
             note += f", ground detector person conf {conf:.2f} ({'person' if conf >= VERIFY_PERSON_MIN else 'probably not'})"
         with open(self._rois, "a", newline="") as f:
             csv.writer(f).writerow([r.track, r.roi, r.w, r.h, r.quality, r.n_tiles, len(self.last_missing), r.rule, r.reason,
-                                    round(r.score, 2), f"{conf:.3f}"])
+                                    round(r.score, 2), f"{conf:.3f}", clock(first), clock(done),
+                                    *("" if v is None else round(v, 3) for v in (self.last_timing["on_air_s"],
+                                                                                self.last_timing["after_first_seen_s"]))])
         print(f"ROI track {r.track} roi {r.roi}: {r.w}x{r.h}, {r.n_tiles} tiles, q={r.quality} -> {path.name} ({note})")
         if P.why_sent(r):
             print(f"    sent because {P.why_sent(r)}")
+        tm = self.last_timing
+        if tm["on_air_s"] is not None:
+            seen_txt = f", {tm['after_first_seen_s']:.1f} s after the person was first reported" if tm["after_first_seen_s"] is not None else ""
+            print(f"    arrived {clock(done)}: {tm['on_air_s']:.1f} s from first to last piece{seen_txt}")
         self.last_path = path
         return path
 
@@ -362,8 +435,11 @@ def main():
     log = (a.out / "session.log").open("a", encoding="utf8") if (ser or a.lg01) else None
     try:
         for line in lines:
+            t_rx, line = split_arrival(line)
+            if t_rx is None and log:
+                t_rx = time.time()
             if log:
-                log.write(line if line.endswith("\n") else line + "\n")
+                log.write(f"@{t_rx:.3f} " + (line if line.endswith("\n") else line + "\n"))
                 log.flush()
             try:
                 parsed = parse_line(line)
@@ -379,7 +455,7 @@ def main():
                 reply = acker.handle(pkt, rssi, snr)
                 if reply:  # answer first: the drone is waiting
                     ser.write(f"RX {rssi:.1f} {snr:.2f} {reply.hex()}\n".encode())
-            st.handle(pkt, rssi, snr)
+            st.handle(pkt, rssi, snr, t_rx)
     except KeyboardInterrupt:
         pass
     finally:

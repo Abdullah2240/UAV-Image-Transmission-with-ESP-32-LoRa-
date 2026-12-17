@@ -111,7 +111,8 @@ def test_rebuilt_roi_is_checked_by_verifier(tmp_path):
     assert seen == [(32, 64)]
     rows = (tmp_path / "rois.csv").read_text().strip().splitlines()
     assert rows[0].startswith("track,roi")
-    assert rows[1].split(",")[:2] == ["3", "7"] and rows[1].split(",")[-1] == "0.730"
+    row = dict(zip(rows[0].split(","), rows[1].split(",")))
+    assert (row["track"], row["roi"], row["ground_conf"]) == ("3", "7", "0.730")
 
 
 def test_repeated_roi_info_keeps_tiles(tmp_path):
@@ -277,3 +278,34 @@ def test_gallery_says_which_rule_sent_the_picture(tmp_path):
         st.handle(p, -60.0, 9.0)
     page = (tmp_path / "gallery.html").read_text(encoding="utf8")
     assert "Sent because possible: average 58% over recent frames" in page and "possible person" in page
+
+
+def test_arrival_stamp_is_split_off_and_old_lines_still_parse():
+    t, rest = G.split_arrival("@1765960000.250 TX 00ff\n")
+    assert t == 1765960000.25 and rest == "TX 00ff\n"
+    assert G.split_arrival("TX 00ff\n") == (None, "TX 00ff\n")
+    assert G.parse_line("@1765960000.250 HELLO-not-a-packet") is None
+
+
+def test_detection_delay_is_measured_against_the_fastest_and_survives_the_camera_clock_wrap(tmp_path):
+    st = G.GroundStation(tmp_path)
+    st.now = 1000.0
+    assert abs(st.delay(10.0) - G.DETECT_AIR_S) < 1e-9  # first one sets the reference
+    st.now = 1001.5  # camera time +1 s, laptop +1.5 s: this one was 0.5 s slower
+    assert abs(st.delay(11.0) - (0.5 + G.DETECT_AIR_S)) < 1e-9
+    st.now = 1000.0 + (6550.0 - 10.0)  # near the end of the camera's 16-bit 0.1 s counter
+    assert abs(st.delay(6550.0) - G.DETECT_AIR_S) < 1e-6
+    st.now = 1000.0 + (G.CAM_WRAP_S + 2.0 - 10.0)  # the counter started again at 0: now 2.0
+    assert abs(st.delay(2.0) - G.DETECT_AIR_S) < 1e-6
+
+
+def test_picture_timing_from_first_to_last_piece(tmp_path):
+    st = G.GroundStation(tmp_path)
+    info = P.RoiInfo(node=1, seq=0, ack_req=False, track=4, roi=0, w=32, h=32, tile=32, codec=0, quality=30, n_tiles=1)
+    st.handle(info, -80, 5, t_rx=100.0)
+    st.handle(P.RoiTile(node=1, seq=1, ack_req=False, track=4, roi=0, index=0, data=b"x"), -80, 5, t_rx=100.8)
+    st.finish_roi()
+    assert abs(st.last_timing["on_air_s"] - 0.8) < 1e-9
+    rows = st._rois.read_text().strip().splitlines()
+    row = dict(zip(rows[0].split(","), rows[1].split(",")))
+    assert row["on_air_s"] == "0.8"

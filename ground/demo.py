@@ -154,6 +154,9 @@ def write_gallery(out: Path, st: G.GroundStation, info: dict) -> Path:
                      f'<span class="m">{sw}{html.escape(desc) if desc else "no description"}</span>'
                      f'<span class="m">{c["w"]}&times;{c["h"]} px, {c["bytes"]} bytes, quality {c["q"]} &middot; {state}</span>'
                      + (f'<span class="m">Sent because {html.escape(c["why"])}</span>' if c.get("why") else "")
+                     + (f'<span class="m">{c["on_air"]:.1f} s on air'
+                        + (f', {c["after_seen"]:.1f} s after the person was first reported' if c.get("after_seen") is not None else "")
+                        + "</span>" if c.get("on_air") is not None else "")
                      + (f'<span class="m">{check}</span>' if check else "") + "</div></div>")
     body = f'<main>{"".join(cards)}</main>' if cards else '<div class="empty">Waiting for the first picture...</div>'
     page = PAGE.format(n=len(info["rois"]), people=len(info["tracks"]), signal=info["signal"],
@@ -176,7 +179,7 @@ class DemoStation(G.GroundStation):
         self._bytes: dict[tuple, int] = {}
         self._rgb: dict[int, str] = {}
 
-    def handle(self, p, rssi, snr):
+    def handle(self, p, rssi, snr, t_rx=None):
         if rssi or snr:
             self.info["signal"] = f"{rssi:.0f} dBm / SNR {snr:.1f} dB"
         if isinstance(p, P.Detect):
@@ -187,24 +190,23 @@ class DemoStation(G.GroundStation):
         if isinstance(p, P.Describe):
             self._rgb[p.track] = "#%02x%02x%02x" % p.rgb
         if isinstance(p, P.Hello):
-            super().handle(p, rssi, snr)  # finishes the open picture under the old session first
+            super().handle(p, rssi, snr, t_rx)  # finishes the open picture under the old session first
             self._rgb.clear()
             self._bytes.clear()
             return
-        super().handle(p, rssi, snr)
+        super().handle(p, rssi, snr, t_rx)
 
     def finish_roi(self):
         key = self.current
         r = self.infos.get(key) if key else None
         path = super().finish_roi()
         if r is not None:
-            conf = None
-            if self.verifier:
-                last = self._rois.read_text().strip().splitlines()[-1].split(",")[-1]
-                conf = float(last)
+            conf = self.last_conf
+            tm = self.last_timing
             self.info["rois"].append(dict(track=r.track, file=f"{self.roi_stem(r.track, r.roi)}_x4.png", w=r.w, h=r.h, q=r.quality,
                                           bytes=self._bytes.get(key, 0), missing=list(self.last_missing),
-                                          time=time.strftime("%H:%M:%S"), ground_conf=conf,
+                                          time=G.clock(tm.get("rx_done"))[:8] or time.strftime("%H:%M:%S"), ground_conf=conf,
+                                          on_air=tm.get("on_air_s"), after_seen=tm.get("after_first_seen_s"),
                                           rgb=self._rgb.get(r.track), why=P.why_sent(r),
                                           level=_RULE_LEVEL.get(r.rule, self.levels.get(r.track, 0))))
             write_gallery(self.out, self, self.info)
@@ -286,7 +288,10 @@ def main():
     log = (out / "session.log").open("a", encoding="utf8")
     try:
         for line in lines:
-            log.write(line if line.endswith("\n") else line + "\n")
+            t_rx, line = G.split_arrival(line)
+            if t_rx is None and not a.replay:
+                t_rx = time.time()  # live: stamp the arrival time into the recording
+            log.write((f"@{t_rx:.3f} " if t_rx is not None else "") + (line if line.endswith("\n") else line + "\n"))
             log.flush()
             try:
                 parsed = G.parse_line(line)
@@ -294,7 +299,7 @@ def main():
                 continue
             if parsed is None:
                 continue
-            st.handle(parsed[2], parsed[0], parsed[1])
+            st.handle(parsed[2], parsed[0], parsed[1], t_rx)
     except KeyboardInterrupt:
         pass
     finally:
