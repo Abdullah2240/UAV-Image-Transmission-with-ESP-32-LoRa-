@@ -1,11 +1,13 @@
 """Flashes one board of the demo, the same way on Windows, Mac and Linux.
 
     python firmware/flash.py list                      # which USB serial ports are there
-    python firmware/flash.py camera [--port PORT]      # ESP32-CAM on its USB base board   (env sender_demo)
+    python firmware/flash.py camera [--port PORT]      # ESP32-CAM on its USB base board   (env sender_demo_nn)
     python firmware/flash.py uno    [--port PORT]      # Uno + LoRa Shield on the drone    (env uno_modem_demo)
     python firmware/flash.py gateway                   # LG01-P radio chip, over the LAN cable (env lg01_receiver)
     python firmware/flash.py camera --env sender_demo_det   # try the new box detector instead of the quarters
 Camera and Uno must be the demo pair (both 19200 on the wire). With one board plugged in, the port is found by itself.
+The camera gets sender_demo_nn: same program as sender_demo, but on Espressif's ESP-NN kernels, 103 ms per check and
+0.8-0.9 s per frame on the board (16 Dec). Plain sender_demo uses the 2020 library: 8.3 s per check, about 59 s per frame.
 """
 from __future__ import annotations
 
@@ -16,7 +18,7 @@ import sys
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-ENVS = {"camera": "sender_demo", "uno": "uno_modem_demo", "gateway": "lg01_receiver"}
+ENVS = {"camera": "sender_demo_nn", "uno": "uno_modem_demo", "gateway": "lg01_receiver"}
 
 
 def pio() -> str:

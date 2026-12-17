@@ -156,15 +156,17 @@ int detect_people(const camera_fb_t* fb, Detection* out, int max_out) {
       found[nf++].conf = p;
     }
   }
-  // A person close to the camera spans the quarters and fits no candidate: check the whole frame, but only
-  // when nothing smaller clearly matched, so one person never yields two overlapping boxes.
+  // A person close to the camera spans the quarters and fits no candidate: check the whole frame when at most
+  // one weak part matched. With one weak part, a better whole-frame score means that part was a piece of the same
+  // close person, so the whole frame replaces it (one box per person). With two or more parts the whole frame is
+  // not checked: they may be different people, and one frame-sized box would erase all but one of them.
   float best = 0.0f;
   for (int i = 0; i < nf; i++) best = found[i].conf > best ? found[i].conf : best;
-  if (best < DET_CLEAR) {
+  if (nf <= 1 && best < DET_CLEAR) {
     vision::Box whole = {0, 0, (int)fb->width, (int)fb->height, 0.0f};
     float p = person_prob(fb, whole);
     Serial.printf("check full frame: person %.2f\n", p);
-    if (p >= DET_PERSON_MIN && p > best) {  // replaces the weaker parts: still one box per person
+    if (p >= DET_PERSON_MIN && p > best) {
       found[0] = whole;
       found[0].conf = p;
       nf = 1;

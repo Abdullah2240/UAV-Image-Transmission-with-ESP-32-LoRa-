@@ -200,7 +200,7 @@ class DemoStation(G.GroundStation):
         if r is not None:
             conf = None
             if self.verifier:
-                last = (self.out / "rois.csv").read_text().strip().splitlines()[-1].split(",")[-1]
+                last = self._rois.read_text().strip().splitlines()[-1].split(",")[-1]
                 conf = float(last)
             self.info["rois"].append(dict(track=r.track, file=f"{self.roi_stem(r.track, r.roi)}_x4.png", w=r.w, h=r.h, q=r.quality,
                                           bytes=self._bytes.get(key, 0), missing=list(self.last_missing),
@@ -253,7 +253,9 @@ def main():
     weights = a.verify or (str(TRAINED) if TRAINED.exists() else None)
     verifier = None
     if weights:
-        say(f"Loading the trained person model for the double-check ({Path(weights).name})...")
+        G.VERIFY_PERSON_MIN = G.verify_cutoff(weights)  # each model has its own cutoff
+        say(f"Loading the trained person model for the double-check ({Path(weights).name}, "
+            f"person from {G.VERIFY_PERSON_MIN:.0%})...")
         verifier = G.yolo_verifier(weights)
     st = DemoStation(out, verifier, header_dir=HERE / "out" / "headers")  # shared: a relaunch still decodes
     gallery = write_gallery(out, st, st.info)

@@ -38,6 +38,12 @@ EOI = b"\xff\xd9"
 # The laptop's second opinion calls a picture a person from this score. Set on 17 Dec for plain YOLO11m: it scores small
 # people low (most under 0.25) but no empty camera picture above 0.03, so 0.10 finds 21 of 37 camera people, 0 of 17 false.
 VERIFY_PERSON_MIN = 0.10
+# Other models keep the cutoff they were used with before (our first SAR fine-tune: 0.25).
+VERIFY_CUTOFFS = {"yolo11m.pt": 0.10}
+
+
+def verify_cutoff(weights: str) -> float:
+    return VERIFY_CUTOFFS.get(Path(weights).name, 0.25)
 
 
 def parse_line(line: str):
@@ -150,9 +156,12 @@ class GroundStation:
         self._people = self.out / "people.csv"
         if not self._people.exists():
             self._people.write_text("track,colour,rgb,pose\n")
+        header = "track,roi,w,h,quality,n_tiles,missing,rule,reason,score,ground_conf\n"
         self._rois = self.out / "rois.csv"
+        if self._rois.exists() and self._rois.open(encoding="utf8").readline() != header:
+            self._rois = self.out / "rois_v2.csv"  # an older rois.csv has fewer columns: never mix the two
         if not self._rois.exists():
-            self._rois.write_text("track,roi,w,h,quality,n_tiles,missing,rule,reason,score,ground_conf\n")
+            self._rois.write_text(header)
 
     def _complete(self, key) -> bool:
         info = self.infos.get(key)
@@ -336,6 +345,9 @@ def main():
     ap.add_argument("--raw-colour", action="store_true",
                     help="save the pixels exactly as received, without correcting the camera's green cast")
     a = ap.parse_args()
+    global VERIFY_PERSON_MIN
+    if a.verify:
+        VERIFY_PERSON_MIN = verify_cutoff(a.verify)
     st = GroundStation(a.out, yolo_verifier(a.verify) if a.verify else None, fix_colour=not a.raw_colour)
     ser = _open_serial(a.port or a.direct, a.baud) if (a.port or a.direct) else None
     if ser:

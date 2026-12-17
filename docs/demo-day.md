@@ -64,12 +64,14 @@ The recording is **not on GitHub**, because it contains recognisable faces. It i
 
 ## Flashing (once, before the rehearsal)
 
-Both boards get the **demo pair**: the camera and the Uno must use the same wire speed (19200).
+Both boards get the **demo pair**: the camera and the Uno must use the same wire speed (19200). The camera build is
+**`sender_demo_nn`** (0.8–0.9 s per frame). Plain `sender_demo` uses the old 2020 library and takes about 59 s per frame.
+Easier: `python firmware/flash.py camera` and `python firmware/flash.py uno` (see `docs/SETUP-ANY-LAPTOP.md`).
 
 ```
 cd firmware
 ..\sim\.venv\Scripts\pio run -e uno_modem_demo -t upload --upload-port COMx      (Uno, by USB)
-..\sim\.venv\Scripts\pio run -e sender_demo -t upload --upload-port COMy         (camera on its USB base)
+..\sim\.venv\Scripts\pio run -e sender_demo_nn -t upload --upload-port COMy      (camera on its USB base)
 ```
 
 To go back to the 38400 pair: `uno_modem` + `sender_ai_thinker_modem_tflm`. Note: these now share the new picture-sending code (without best view or DESCRIBE). The exact program field-tested on 11 Dec is in git commit `107a138` (`git checkout 107a138 -- firmware` to rebuild it).

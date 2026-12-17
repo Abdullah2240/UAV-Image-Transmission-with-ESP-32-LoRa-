@@ -43,7 +43,8 @@ pictures called a person; see `detector/results/verify_yolo11m/README.md`).
 mkdir detector/data/models        (Mac/Linux: mkdir -p detector/data/models)
 curl -L -o detector/data/models/yolo11m.pt https://github.com/ultralytics/assets/releases/download/v8.3.0/yolo11m.pt
 ```
-(Windows: write `curl.exe`.) Without it the demo still runs, just without the double-check.
+(Windows: write `curl.exe`.) Without it the demo double-checks with our older model (`detector/results/practice_afo_coco/best.pt`, in git) at a
+25% cutoff, which found far fewer of the camera's people.
 
 ## 3. Flash the boards (once per firmware change)
 
@@ -53,7 +54,7 @@ board tools (a few hundred MB). Camera and Uno must be the **demo pair** (both 1
 | Board | Plug in | Command |
 |---|---|---|
 | see the ports | | `PY firmware/flash.py list` |
-| ESP32-CAM | on its USB base board, alone | `PY firmware/flash.py camera` |
+| ESP32-CAM | on its USB base board, alone | `PY firmware/flash.py camera` (builds `sender_demo_nn`: 0.8–0.9 s per frame; never plain `sender_demo`, which takes about 59 s per frame) |
 | Uno + LoRa Shield | by USB, alone | `PY firmware/flash.py uno` |
 | LG01-P gateway | LAN cable (step 4), no USB | `PY firmware/flash.py gateway` |
 

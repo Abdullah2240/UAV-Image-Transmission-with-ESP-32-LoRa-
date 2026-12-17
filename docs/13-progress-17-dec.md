@@ -43,7 +43,7 @@ amount of computation; old scheme 5–7 checks at 103 ms each). Test set, about 
 | **New, with the per-grid score offsets now in the firmware** | **34%** | **36%** | **25%** | **51%** |
 
 Much better from the drone's height, worse than the quarters on people close to the camera (the indoor demo). Keep
-`sender_demo` (quarters) for the demo until `sender_demo_det` has been flashed and watched.
+`sender_demo_nn` (quarters) for the demo until `sender_demo_det` has been flashed and watched.
 
 ## Next, in order
 
