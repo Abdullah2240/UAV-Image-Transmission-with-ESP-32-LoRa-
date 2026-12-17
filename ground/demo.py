@@ -7,7 +7,8 @@ What it does:
  1. checks the gateway answers (10.130.1.1) and says what to fix if it does not
  2. finds the Uno + LoRa Shield on any COM port (it prints "MODEM ..." status lines) and keeps an eye on the
     camera-to-Uno wire
- 3. receives packets from the gateway, rebuilds the pictures, and writes a gallery page that refreshes itself
+ 3. receives packets from the gateway, rebuilds the pictures, and shows everything live in Safari (ground/live_page.py:
+    pictures fill in piece by piece, an event feed, a card with every detail per picture); gallery.html is kept too
  4. double-checks every picture with the best person model found in detector/data/models (see TRAINED_CHOICES)
 Everything of one run goes to ground/out/demo_<date>_<time>/.
 Gateway password: set LG01_PASSWORD, otherwise the factory default is tried and then you are asked.
@@ -23,11 +24,14 @@ import sys
 import threading
 import time
 import webbrowser
+
+from PIL import Image
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import ground_station as G  # noqa: E402
+import live_page as L  # noqa: E402
 import packets as P  # noqa: E402
 
 MODELS = HERE.parent / "detector" / "data" / "models"
@@ -168,6 +172,13 @@ def write_gallery(out: Path, st: G.GroundStation, info: dict) -> Path:
     return path
 
 
+def _check_text_for(conf):
+    if conf is None or conf != conf:  # no model, or NaN
+        return {}
+    ok = conf >= G.VERIFY_PERSON_MIN
+    return {"check": f"laptop check: {'person' if ok else 'probably not a person'} ({conf:.0%})", "check_ok": ok}
+
+
 # The picture's own rule gives its level; the track's latest level may have risen since.
 _RULE_LEVEL = {P.RULE_POSSIBLE_MEAN: 1, P.RULE_LIKELY_MEAN: 2, P.RULE_LIKELY_STRONG: 2}
 
@@ -178,10 +189,65 @@ class DemoStation(G.GroundStation):
     def __init__(self, out: Path, verifier=None, header_dir: Path | None = None):
         super().__init__(out, verifier, header_dir=header_dir)
         self.info = {"rois": [], "tracks": set(), "signal": "-"}
+        self.live = L.LiveState(self.out)
+        self.model: str | None = None  # shown in the live page's header
+        self.pos: dict[int, str] = {}  # track -> "E +2.0 m, N -4.5 m" from its latest DETECT
         self._bytes: dict[tuple, int] = {}
         self._rgb: dict[int, str] = {}
 
     def handle(self, p, rssi, snr, t_rx=None):
+        self.live.packets += 1
+        self.live.last_rx = t_rx or time.time()
+        self._live_handle(p, rssi, snr, t_rx)
+        self.write_live()
+
+    def _live_handle(self, p, rssi, snr, t_rx):
+        self._gallery_handle(p, rssi, snr, t_rx)
+        t = t_rx or time.time()
+        if isinstance(p, P.Hello):
+            self.live.online_since = t
+            self.live.live = None
+            self.live.event("drone", f"Drone online (node {p.node}, SF{p.sf}, camera {p.frame_w}\u00d7{p.frame_h})", t)
+        elif isinstance(p, P.Detect):
+            late = f", {self.last_delay:.2f} s after the camera saw it" if self.last_delay is not None else ""
+            for q in p.people:
+                self.pos[q.track] = f"E {q.east_m:+.1f} m, N {q.north_m:+.1f} m"
+                lvl = {1: "Possible person", 2: "Likely person"}.get(q.cls, "Person")
+                self.live.event("detect", f"{lvl} {q.track}: average {q.conf:.0%}, at {self.pos[q.track]}, "
+                                          f"{rssi:.0f} dBm / SNR {snr:.1f} dB{late}", t)
+        elif isinstance(p, P.Describe):
+            self.live.event("describe", f"Person {p.track}: {self.described.get(p.track, '')}", t)
+        elif isinstance(p, P.Lost):
+            self.live.event("lost", f"Person {p.track} out of view, last at E {p.east_m:+.1f} m, N {p.north_m:+.1f} m", t)
+        elif isinstance(p, P.Hdr) and p.part == 0:
+            self.live.event("setup", f"Picture settings arriving (quality {p.quality})", t)
+        if isinstance(p, (P.RoiInfo, P.RoiTile)) and self.current is not None:
+            self._live_picture(t, new=isinstance(p, P.RoiInfo))
+
+    def _live_picture(self, t: float, new: bool) -> None:
+        """Draws the picture being received with the pieces there are so far, for the live page."""
+        key = self.current
+        r = self.infos.get(key)
+        if r is None:
+            return
+        tiles = self.buffers.get(key, {})
+        if new and (self.live.live is None or (self.live.live["track"], self.live.live["roi"]) != key):
+            why = P.why_sent(r)
+            self.live.live = {"track": r.track, "roi": r.roi, "w": r.w, "h": r.h, "q": r.quality, "n": r.n_tiles,
+                              "got": 0, "why": why, "since": t}
+            self.live.event("picture", f"Picture of person {r.track} on the way: {r.w}\u00d7{r.h} px, {r.n_tiles} pieces, "
+                                       f"quality {r.quality}" + (f", sent because {why}" if why else ""), t)
+        if self.live.live is None:
+            return
+        canvas, missing, _ = self.render(r, tiles)
+        canvas.resize((r.w * 4, r.h * 4), Image.NEAREST).save(self.out / "live.png")
+        self.live.live["got"] = r.n_tiles - len(missing)
+        self.live.live_version += 1
+
+    def write_live(self) -> None:
+        self.live.write(self.info["rois"], len(self.info["tracks"]), self.info["signal"], self.model)
+
+    def _gallery_handle(self, p, rssi, snr, t_rx=None):
         if rssi or snr:
             self.info["signal"] = f"{rssi:.0f} dBm / SNR {snr:.1f} dB"
         if isinstance(p, P.Detect):
@@ -198,6 +264,10 @@ class DemoStation(G.GroundStation):
             return
         super().handle(p, rssi, snr, t_rx)
 
+    @staticmethod
+    def _check_text(conf):
+        return _check_text_for(conf)
+
     def finish_roi(self):
         key = self.current
         r = self.infos.get(key) if key else None
@@ -211,12 +281,20 @@ class DemoStation(G.GroundStation):
                                           on_air=tm.get("on_air_s"), after_seen=tm.get("after_first_seen_s"),
                                           taken=G.clock(tm.get("taken"))[:10], taken_to_done=tm.get("taken_to_done_s"),
                                           rgb=self._rgb.get(r.track), why=P.why_sent(r),
-                                          level=_RULE_LEVEL.get(r.rule, self.levels.get(r.track, 0))))
+                                          level=_RULE_LEVEL.get(r.rule, self.levels.get(r.track, 0)),
+                                          desc=self.described.get(r.track), pos=self.pos.get(r.track), n=r.n_tiles,
+                                          signal=self.info["signal"], **self._check_text(conf)))
             write_gallery(self.out, self, self.info)
+            lost = f", {len(self.last_missing)} piece(s) lost" if self.last_missing else ", complete"
+            self.live.live = None
+            self.live.event("picture", f"Picture of person {r.track} received{lost}"
+                                       + (f"; {self.info['rois'][-1]['check']}" if self.info["rois"][-1].get("check") else ""),
+                            tm.get("rx_done"))
+            self.write_live()
         return path
 
 
-def live_lines(host: str):
+def live_lines(host: str, on_state=lambda state: None):
     """Lines from the gateway's receiver. If the link drops (USB power dip, cable), says so and reconnects,
     keeping the same gallery and pictures."""
     import lg01_link
@@ -235,11 +313,14 @@ def live_lines(host: str):
             say("    Receiving. Now press RESET on the camera and walk into view. Ctrl+C to stop." if first
                 else "    Gateway back. Receiving again.")
             first = False
+            on_state("receiving")
             yield from lg01_link.lines(conn)
+            on_state("lost")
             say("!! Lost the gateway (stream ended). Reconnecting...")
         except KeyboardInterrupt:
             raise
         except Exception as e:  # noqa: BLE001 - network adapter dropped etc.: keep trying
+            on_state("lost")
             say(f"!! Lost the gateway ({type(e).__name__}). Check the LAN cable / network adapter. Retrying in 5 s...")
             time.sleep(5)
 
@@ -263,10 +344,26 @@ def main():
             f"person from {G.VERIFY_PERSON_MIN:.0%})...")
         verifier = G.yolo_verifier(weights)
     st = DemoStation(out, verifier, header_dir=HERE / "out" / "headers")  # shared: a relaunch still decodes
+    st.model = f"{Path(weights).name}, person from {G.VERIFY_PERSON_MIN:.0%}" if weights else None
     gallery = write_gallery(out, st, st.info)
-    if not a.no_browser:
-        webbrowser.open(gallery.as_uri())
-    say(f"Gallery: {gallery}")
+    st.live.set_gateway("replay" if a.replay else "connecting")
+    st.write_live()
+    try:
+        url = L.serve(out)
+        if not a.no_browser:
+            L.open_page(url)
+        say(f"Live page: {url}  (also saved: {gallery})")
+    except OSError as e:  # no port: fall back to the self-refreshing gallery file
+        say(f"Live page not available ({e}); opening the gallery file instead.")
+        if not a.no_browser:
+            webbrowser.open(gallery.as_uri())
+
+    def keep_fresh():  # the header's gateway state changes even when no packet comes
+        while True:
+            time.sleep(2)
+            st.write_live()
+
+    threading.Thread(target=keep_fresh, daemon=True).start()
 
     if a.replay:
         say(f"Rehearsal: playing back {a.replay}")
@@ -286,9 +383,10 @@ def main():
         else:
             say("    Uno not found on USB (fine if it runs on a power bank). Continuing.")
         say("3/3 Receiver on the gateway...")
-        lines = live_lines(a.gateway)
+        lines = live_lines(a.gateway, st.live.set_gateway)
 
     log = (out / "session.log").open("a", encoding="utf8")
+    last_note = None
     try:
         for line in lines:
             t_rx, line = G.split_arrival(line)
@@ -299,10 +397,22 @@ def main():
             try:
                 parsed = G.parse_line(line)
             except ValueError:
+                st.live.bad += 1
+                st.live.event("bad", "A garbled packet arrived and was ignored", t_rx)
                 continue
             if parsed is None:
+                text = line.strip()[:100]
+                if text and not text.startswith("MODEM") and text != last_note:  # status lines repeat: show changes
+                    st.live.event("gateway", text, t_rx)
+                    last_note = text
                 continue
             st.handle(parsed[2], parsed[0], parsed[1], t_rx)
+        if a.replay:  # keep the page up so the rehearsal can be looked at
+            st.finish_roi()
+            st.write_live()
+            say("Rehearsal finished. The live page stays up; Ctrl+C to stop.")
+            while True:
+                time.sleep(1)
     except KeyboardInterrupt:
         pass
     finally:

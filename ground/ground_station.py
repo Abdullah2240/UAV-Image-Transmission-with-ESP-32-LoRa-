@@ -180,6 +180,7 @@ class GroundStation:
         self._rx_last: dict[tuple, float] = {}
         self.last_timing: dict = {}
         self.last_conf: float | None = None
+        self.last_delay: float | None = None
         self.described: dict[int, str] = {}  # track -> "red, lying down"
         self.levels: dict[int, int] = {}  # track -> certainty level from DETECT (1 possible, 2 likely)
         self.session = 0  # +1 at every HELLO: a restarted drone reuses track and roi numbers
@@ -271,7 +272,7 @@ class GroundStation:
             if key == self.current and self._complete(key):
                 self.finish_roi()
         elif isinstance(p, P.Detect):
-            d = self.delay(p.t_s)
+            d = self.last_delay = self.delay(p.t_s)
             with open(self._det, "a", newline="") as f:
                 w = csv.writer(f)
                 for q in p.people:
@@ -317,14 +318,24 @@ class GroundStation:
         r = self.infos.pop(key)
         tiles = self.buffers.pop(key, {})
         self.done.add(key)
+        canvas, self.last_missing, hdr = self.render(r, tiles)
+        stem = f"{self.roi_stem(r.track, r.roi)}"
+        path = self.out / f"{stem}.png"
+        canvas.save(path)
+        canvas.resize((r.w * 4, r.h * 4), Image.NEAREST).save(self.out / f"{stem}_x4.png")
+        return self._finished(key, r, canvas, path, hdr)
+
+    def render(self, r: P.RoiInfo, tiles: dict[int, bytes]):
+        """The picture from the tiles there are so far (missing or undecodable ones grey).
+        Returns (image, missing tile numbers, JPEG header or None)."""
         hdr = self.header_for(r.quality, r.tile, r.tile, 0)
         canvas = Image.new("RGB", (r.w, r.h), GREY)
         cols = r.w // r.tile
-        self.last_missing = []
+        missing = []
         for i in range(r.n_tiles):
             body = tiles.get(i)
             if body is None or hdr is None:
-                self.last_missing.append(i)
+                missing.append(i)
                 continue
             try:
                 # A truncated or corrupt tile must raise, so it is counted missing and re-requested.
@@ -339,16 +350,15 @@ class GroundStation:
                 finally:
                     ImageFile.LOAD_TRUNCATED_IMAGES = truncated_ok
             except OSError:  # corrupted tile data
-                self.last_missing.append(i)
+                missing.append(i)
                 continue
             patch = tile.convert("RGB")
             if self.fix_colour:
                 patch = colour_fix(patch)  # per tile: the grey filler for missing tiles must stay neutral
             canvas.paste(patch, ((i % cols) * r.tile, (i // cols) * r.tile))
-        stem = f"{self.roi_stem(r.track, r.roi)}"
-        path = self.out / f"{stem}.png"
-        canvas.save(path)
-        canvas.resize((r.w * 4, r.h * 4), Image.NEAREST).save(self.out / f"{stem}_x4.png")
+        return canvas, missing, hdr
+
+    def _finished(self, key, r: P.RoiInfo, canvas, path: Path, hdr) -> Path:
         note = "no header yet" if hdr is None else f"missing tiles {self.last_missing}" if self.last_missing else "complete"
         conf = self.verifier(canvas) if self.verifier else float("nan")
         self.last_conf = conf if self.verifier else None
