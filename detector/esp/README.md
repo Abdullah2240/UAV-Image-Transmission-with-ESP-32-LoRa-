@@ -56,3 +56,59 @@ TensorFlow on native Windows uses the CPU only. That is enough for this model.
 4. Choose the threshold `DET_PERSON_MIN` in `detector_tflm.cpp` (now 0.55) from the precision/recall table in `metrics.json`.
 
 Tests (no TensorFlow needed): `python -m pytest detector/esp/tests`.
+
+## One-pass detector with boxes of any size (`train_det.py`, Dec 2026)
+
+The classifier above can only answer "person in this square?", so the firmware asks it about the four quarters of
+the frame and the whole frame: a person is reported as a whole quarter, and their position is a quarter centre.
+The detector replaces that with one model run over the whole frame that returns a box per person, of their size.
+
+- input 160x120 grey (the VGA frame shrunk 4x by block averages), int8, same quantisation as the classifier
+- output two raw int8 grids, 5 values per cell (objectness logit, x and y offset logits in the cell, log width and
+  log height over the head's anchor): stride 8 (20x15, anchor 16 px, people under 40 px tall in the input) and
+  stride 16 (10x8, anchor 48 px, closer people). The firmware does the sigmoid/exp and the overlap merge
+  (`vision::decode_grid` + `vision::merge_boxes`, host-tested)
+- only Conv2D and DepthwiseConv2D: no new op to register
+- 74k parameters, 9.6 M MACs per frame (old classifier: 7.2 M per check, 5-7 checks per frame), ~118 KB int8 flatbuffer, arena estimate 77 KB (fits the 110 KB ESP-NN arena); estimated ~140 ms per frame at 160 MHz
+
+```
+python detector/esp/train_det.py --cache <dir> --epochs 40 --steps 500   # cache: train.npz / val.npz, see below
+python detector/esp/eval_det.py --cache <dir> --data detector/data/sar-practice --new detector/results/esp_det/model.tflite
+python detector/esp/eval_det.py --photos <camera JPEGs> --sheet <out.jpg> --new detector/results/esp_det/model.tflite
+```
+
+The cache is every `sar-practice` picture letterboxed to 4:3 and turned into camera grey once (train 192x144, so
+random zoom has room; val 160x120), as `x` (pictures), `boxes` (x0 y0 x1 y1 in those pixels), `n` (boxes per
+picture), `src` (0 = AFO water, 1 = COCO everyday) and `names`. Training draws half its pictures from each.
+
+Firmware: env `sender_demo_det` (flag `USE_TFDET`, `firmware/src/sender/detector_tfdet.cpp`, model bytes in
+`tflm/person_det_model_data.cpp`). Copy `detector/results/esp_det/person_det_model_data.cpp` there after retraining.
+
+Results on the 1,730 `sar-practice` test pictures (8,193 people), both models int8 as the firmware runs them;
+found = a reported box contains the person's centre (generous to the quarters); old scheme without its colour
+patches. Full tables per cutoff in `detector/results/esp_det/eval.json`.
+
+| At most this many false boxes per picture | Old: quarters + whole | New: one pass | New, box also tight (IoU >= 0.3) |
+|---|---|---|---|
+| 0.1 | 5% | 17% | 14% |
+| 0.25 | 15% (water 5%, everyday 54%) | 29% (water 36%, everyday 2%) | 24% |
+| 0.5 | 35% (water 26%, everyday 69%) | 41% (water 50%, everyday 4%) | 36% |
+
+The everyday weakness turned out to be calibration: the stride-16 grid (bigger, closer people) finds them but scores
+lower than the stride-8 grid, so one cutoff hid it. Adding 1.1 to its objectness logit (`HEAD_LOGIT_OFFSETS`,
+firmware `HEAD_LOGIT_OFFSET`, `eval_det.py --offsets 0,1.1,1.1`), same model, at 0.25 false boxes per picture:
+
+| | all | water | everyday | over 160 px | empty pictures with a box |
+|---|---|---|---|---|---|
+| Old: quarters + whole | 15% | 5% | 54% | 73% | 11% |
+| New, one cutoff | 29% | 36% | 2% | 4% | 0% |
+| New, per-grid offsets (in the firmware) | 34% | 36% | 25% | 51% | 5% |
+
+A 3-grid model (extra stride-32 grid, close-up crops from the everyday photos, 11 rounds from these weights,
+17 Dec) did not beat it overall: with offsets 1.6 it reaches 78% on people over 160 px but 31% on water, so it was not
+kept (`detector/results/esp_det/compare_3way*.json`; the code builds it by default, the firmware takes 2 or 3 grids).
+On the 13 indoor close-up camera photos the 3-grid model put boxes on most visible people at a 0.5 cutoff, with some
+false boxes on glare; the old scheme found 2 of them. Nobody labelled those photos: judged by eye.
+
+Next: more training
+with close, big, indoor people (the user's camera photos, labelled) before it replaces the classifier in the demo.
