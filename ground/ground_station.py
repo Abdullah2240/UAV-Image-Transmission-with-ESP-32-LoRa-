@@ -187,7 +187,7 @@ class GroundStation:
         if not self._people.exists():
             self._people.write_text("track,colour,rgb,pose\n")
         self._rois = self._table("rois", "track,roi,w,h,quality,n_tiles,missing,rule,reason,score,ground_conf,"
-                                         "rx_first,rx_done,on_air_s,after_first_seen_s\n")
+                                         "rx_first,rx_done,on_air_s,after_first_seen_s,taken,taken_to_done_s\n")
 
     def _table(self, name: str, header: str) -> Path:
         """name.csv, or name_v2.csv, name_v3.csv... when an older table with other columns is already there: rows of
@@ -210,6 +210,16 @@ class GroundStation:
         off = self.now - (t_s + (self._cam_wrap or 0.0))
         self._offset = off if self._offset is None else min(self._offset, off)
         return off - self._offset + DETECT_AIR_S
+
+    def laptop_time(self, t_s: float | None) -> float | None:
+        """Laptop time of camera time t_s (e.g. when a picture was taken), on the clock line-up of delay(); None
+        until a detection has set it. Does not move the line-up: t_s is usually a little older than the newest DETECT."""
+        if t_s is None or self._offset is None:
+            return None
+        wrap = self._cam_wrap or 0.0
+        if self._cam_last is not None and t_s > self._cam_last + CAM_WRAP_S / 2:
+            wrap -= CAM_WRAP_S  # taken just before the camera's counter started again
+        return t_s + wrap + self._offset - DETECT_AIR_S
 
     def _complete(self, key) -> bool:
         info = self.infos.get(key)
@@ -345,16 +355,20 @@ class GroundStation:
         first = self._rx_first.pop(key, None)
         done = self._rx_last.pop(key, first)
         seen = self.first_seen.get(r.track)
+        taken = self.laptop_time(r.t_s)
         self.last_timing = dict(rx_first=first, rx_done=done,
                                 on_air_s=done - first if first is not None and done is not None else None,
-                                after_first_seen_s=done - seen if seen is not None and done is not None else None)
+                                after_first_seen_s=done - seen if seen is not None and done is not None else None,
+                                taken=taken, taken_to_done_s=done - taken if taken is not None and done is not None else None)
         if self.verifier:
             note += f", ground detector person conf {conf:.2f} ({'person' if conf >= VERIFY_PERSON_MIN else 'probably not'})"
         with open(self._rois, "a", newline="") as f:
             csv.writer(f).writerow([r.track, r.roi, r.w, r.h, r.quality, r.n_tiles, len(self.last_missing), r.rule, r.reason,
                                     round(r.score, 2), f"{conf:.3f}", clock(first), clock(done),
                                     *("" if v is None else round(v, 3) for v in (self.last_timing["on_air_s"],
-                                                                                self.last_timing["after_first_seen_s"]))])
+                                                                                self.last_timing["after_first_seen_s"])),
+                                    clock(taken), "" if self.last_timing["taken_to_done_s"] is None
+                                    else round(self.last_timing["taken_to_done_s"], 3)])
         print(f"ROI track {r.track} roi {r.roi}: {r.w}x{r.h}, {r.n_tiles} tiles, q={r.quality} -> {path.name} ({note})")
         if P.why_sent(r):
             print(f"    sent because {P.why_sent(r)}")
@@ -362,6 +376,8 @@ class GroundStation:
         if tm["on_air_s"] is not None:
             seen_txt = f", {tm['after_first_seen_s']:.1f} s after the person was first reported" if tm["after_first_seen_s"] is not None else ""
             print(f"    arrived {clock(done)}: {tm['on_air_s']:.1f} s from first to last piece{seen_txt}")
+        if tm["taken_to_done_s"] is not None:
+            print(f"    taken {clock(taken)} by the camera: complete {tm['taken_to_done_s']:.1f} s later")
         self.last_path = path
         return path
 

@@ -100,7 +100,8 @@ static uint8_t encode_roi(const Roi& r, uint8_t q, uint8_t* hdr, size_t* hdr_len
 }
 
 // Sends one ROI; returns true when the ground confirmed every tile.
-static bool send_roi(const Roi& r, uint8_t track, uint8_t level, uint8_t rule, uint8_t reason, float score) {
+static bool send_roi(const Roi& r, uint8_t track, uint8_t level, uint8_t rule, uint8_t reason, float score,
+                     float t_taken) {
   static uint8_t hdr[HDR_MAX];
   size_t hdr_len = 0;
   uint8_t want = MODE_Q[PICTURE_MODE][level > 2 ? 2 : level];
@@ -121,7 +122,8 @@ static bool send_roi(const Roi& r, uint8_t track, uint8_t level, uint8_t rule, u
     for (int i = 0; i < n; i++)
       if (missing >> i & 1) last = i;
     // ROI_INFO again every round: if it was lost, the ground still learns the ROI's size and quality.
-    send(pkt_roi_info(pkt, NODE_ID, seq, track, roi_id, r.w, r.h, ROI_TILE, 0, q, (uint8_t)n, rule, reason, score),
+    send(pkt_roi_info(pkt, NODE_ID, seq, track, roi_id, r.w, r.h, ROI_TILE, 0, q, (uint8_t)n, rule, reason, score,
+                      t_taken),
          "ROI_INFO");
     uint8_t ack_seq = 0;
     for (int i = 0; i < n; i++) {
@@ -304,6 +306,7 @@ struct ViewSlot {
   uint8_t level, rule, reason;  // why the policy asked for this picture
   float score;
   float conf;
+  float t_taken;  // camera time of the frame this picture was cut from
   uint16_t colour;
   uint8_t pose;
   uint32_t due_ms;
@@ -325,6 +328,7 @@ static void queue_view(const camera_fb_t* fb, uint8_t id, const Detection& d, fl
         roi_free(&w->roi);
         w->roi = up;
         w->conf = d.conf;
+        w->t_taken = t;
       }
       w->level = level;
       w->rule = a.rule;  // the reason stays: no picture of this person has gone out yet
@@ -346,6 +350,7 @@ static void queue_view(const camera_fb_t* fb, uint8_t id, const Detection& d, fl
   v->score = a.score;
   v->id = id;
   v->conf = d.conf;
+  v->t_taken = t;
   v->colour = vision::dominant_colour(fb->buf, fb->width, fb->height, d.x, d.y, d.w, d.h);
   v->pose = vision::pose_from_box(d.w, d.h);
 #ifdef BEST_VIEW_MS
@@ -354,7 +359,6 @@ static void queue_view(const camera_fb_t* fb, uint8_t id, const Detection& d, fl
 #else
   v->due_ms = millis();
 #endif
-  (void)t;
 }
 
 #ifdef BEST_VIEW_MS
@@ -372,6 +376,7 @@ static void improve_views(const camera_fb_t* fb, float t) {
     roi_free(&v.roi);
     v.roi = better;
     v.conf = d.conf;
+    v.t_taken = t;
     v.colour = vision::dominant_colour(fb->buf, fb->width, fb->height, d.x, d.y, d.w, d.h);
     v.pose = vision::pose_from_box(d.w, d.h);
     Serial.printf("track %u: better view (conf %.2f)\n", v.id, d.conf);
@@ -388,7 +393,7 @@ static void send_due_views(float t) {
                   v.pose == 1 ? "upright" : v.pose == 2 ? "lying" : "unclear");
     send(pkt_describe(pkt, NODE_ID, seq, v.id, v.colour, v.pose), "DESCRIBE");
 #endif
-    bool complete = send_roi(v.roi, v.id, v.level, v.rule, v.reason, v.score);
+    bool complete = send_roi(v.roi, v.id, v.level, v.rule, v.reason, v.score, v.t_taken);
     (void)t;
 #ifdef USE_STUB_DETECTOR
     // Snapshot mode: one picture per boot, then camera off + deep sleep so the sensor does not heat up.

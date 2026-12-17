@@ -32,7 +32,7 @@ Single source of truth for `protocol/packets.py` (ground station, simulation) an
 - class = certainty level (1 possible, 2 likely). conf = average over the recent frames in which the person was seen, not the last frame.
 - conf_q4 = round(conf × 15); east/north in 0.5 m units from HELLO origin; vx/vy in 0.1 m/s; w/h in 0.25 m (0–3.75 m).
 
-**ROI_INFO** — `track:u8, roi:u8, w:u16, h:u16, tile:u8, codec:u8, quality:u8, n_tiles:u8, why:u8 (rule<<4 | reason), score:u8 (%)` (12 B)
+**ROI_INFO** — `track:u8, roi:u8, w:u16, h:u16, tile:u8, codec:u8, quality:u8, n_tiles:u8, why:u8 (rule<<4 | reason), score:u8 (%), t_ds:u16` (14 B). `t_ds` is when the picture was taken, in 0.1 s on the same camera clock as DETECT (added 17 Dec, so the ground can show capture → arrival). The ground also reads the older 10 B and 12 B bodies.
 - `rule` = the sender rule that triggered the picture: 1 possible (average), 2 likely (average), 3 likely (very sure more than once), 0 not given. `score` = the confidence that rule saw.
 - `reason` = the occasion: 1 new person, 2 resent (no ACK), 3 clearer view, 4 raised from possible to likely.
 - Cameras flashed before this field send 10 B; the ground accepts both. The Uno and the gateway read only track and roi.

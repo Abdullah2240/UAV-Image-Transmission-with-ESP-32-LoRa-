@@ -66,6 +66,7 @@ class RoiInfo(Header):
     rule: int = RULE_NONE      # why it was sent: the sender rule, the occasion, and the score the rule saw
     reason: int = REASON_NONE
     score: float = 0.0
+    t_s: float | None = 0.0    # camera time the picture was taken (same clock as DETECT); None from older cameras
 
 
 @dataclass
@@ -146,8 +147,8 @@ def encode(p: Header) -> bytes:
                         _clamp(q.w_m * 4, 0, 15) << 4 | _clamp(q.h_m * 4, 0, 15))
             for q in p.people)
     elif isinstance(p, RoiInfo):
-        body = struct.pack(">BBHHBBBBBB", p.track, p.roi, p.w, p.h, p.tile, p.codec, p.quality, p.n_tiles,
-                           (p.rule & 0x0F) << 4 | (p.reason & 0x0F), _clamp(p.score * 100, 0, 100))
+        body = struct.pack(">BBHHBBBBBBH", p.track, p.roi, p.w, p.h, p.tile, p.codec, p.quality, p.n_tiles,
+                           (p.rule & 0x0F) << 4 | (p.reason & 0x0F), _clamp(p.score * 100, 0, 100), _ds(p.t_s or 0.0))
     elif isinstance(p, RoiTile):
         if len(p.data) > MAX_TILE_DATA:
             raise ValueError(f"tile data {len(p.data)} B > {MAX_TILE_DATA} B")
@@ -195,10 +196,14 @@ def _decode(raw: bytes) -> Header:
                                  vx=vx / 10, vy=vy / 10, w_m=(sz >> 4) / 4, h_m=(sz & 0x0F) / 4))
         return Detect(**hd, t_s=ds / 10, people=people)
     if t == ROI_INFO:
-        why, score = struct.unpack(">BB", b[10:]) if len(b) != 10 else (0, 0)  # 10 B: camera before the rule was sent
+        # 10 B: camera from before 17 Dec; 12 B: with why it was sent; 14 B: also when the picture was taken
+        if len(b) not in (10, 12, 14):
+            raise ValueError(f"ROI_INFO body of {len(b)} B")
+        why, score = struct.unpack(">BB", b[10:12]) if len(b) >= 12 else (0, 0)
+        t_s = struct.unpack(">H", b[12:14])[0] / 10 if len(b) == 14 else None
         return RoiInfo(**hd, **dict(zip(["track", "roi", "w", "h", "tile", "codec", "quality", "n_tiles"],
                                         struct.unpack(">BBHHBBBB", b[:10]))),
-                       rule=why >> 4, reason=why & 0x0F, score=score / 100)
+                       rule=why >> 4, reason=why & 0x0F, score=score / 100, t_s=t_s)
     if t == ROI_TILE:
         tr, roi, idx = struct.unpack(">BBB", b[:3])
         return RoiTile(**hd, track=tr, roi=roi, index=idx, data=bytes(b[3:]))

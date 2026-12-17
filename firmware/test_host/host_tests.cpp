@@ -42,8 +42,8 @@ static void test_packets() {
   print_pkt("detect", b, n);
   n = pkt_hello(b, 1, 0, 33.6844202, 73.0478848, 9, 640, 480);
   print_pkt("hello", b, n);
-  n = pkt_roi_info(b, 1, 1, 3, 1, 96, 160, 32, 0, 30, 15, sar::RULE_LIKELY_MEAN, (uint8_t)sar::Reason::UPGRADE, 0.71f);
-  CHECK(n == 14);
+  n = pkt_roi_info(b, 1, 1, 3, 1, 96, 160, 32, 0, 30, 15, sar::RULE_LIKELY_MEAN, (uint8_t)sar::Reason::UPGRADE, 0.71f, 42.5f);
+  CHECK(n == 16);
   print_pkt("roi_info", b, n);
   uint8_t data[200];
   for (int i = 0; i < 200; i++) data[i] = (uint8_t)i;

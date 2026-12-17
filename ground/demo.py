@@ -157,6 +157,8 @@ def write_gallery(out: Path, st: G.GroundStation, info: dict) -> Path:
                      + (f'<span class="m">{c["on_air"]:.1f} s on air'
                         + (f', {c["after_seen"]:.1f} s after the person was first reported' if c.get("after_seen") is not None else "")
                         + "</span>" if c.get("on_air") is not None else "")
+                     + (f'<span class="m">Taken {c["taken"]}, here {c["taken_to_done"]:.1f} s later</span>'
+                        if c.get("taken_to_done") is not None else "")
                      + (f'<span class="m">{check}</span>' if check else "") + "</div></div>")
     body = f'<main>{"".join(cards)}</main>' if cards else '<div class="empty">Waiting for the first picture...</div>'
     page = PAGE.format(n=len(info["rois"]), people=len(info["tracks"]), signal=info["signal"],
@@ -207,6 +209,7 @@ class DemoStation(G.GroundStation):
                                           bytes=self._bytes.get(key, 0), missing=list(self.last_missing),
                                           time=G.clock(tm.get("rx_done"))[:8] or time.strftime("%H:%M:%S"), ground_conf=conf,
                                           on_air=tm.get("on_air_s"), after_seen=tm.get("after_first_seen_s"),
+                                          taken=G.clock(tm.get("taken"))[:10], taken_to_done=tm.get("taken_to_done_s"),
                                           rgb=self._rgb.get(r.track), why=P.why_sent(r),
                                           level=_RULE_LEVEL.get(r.rule, self.levels.get(r.track, 0))))
             write_gallery(self.out, self, self.info)

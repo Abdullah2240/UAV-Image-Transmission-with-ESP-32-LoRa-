@@ -309,3 +309,21 @@ def test_picture_timing_from_first_to_last_piece(tmp_path):
     rows = st._rois.read_text().strip().splitlines()
     row = dict(zip(rows[0].split(","), rows[1].split(",")))
     assert row["on_air_s"] == "0.8"
+
+
+def test_picture_capture_time_is_placed_on_the_laptop_clock(tmp_path):
+    st = G.GroundStation(tmp_path)
+    det = P.Detect(node=1, seq=0, ack_req=False, t_s=50.0, people=[P.Person(
+        track=4, cls=1, conf=0.6, east_m=1.0, north_m=2.0, vx=0.0, vy=0.0, w_m=0.5, h_m=1.75)])
+    st.handle(det, -80, 5, t_rx=1000.0)  # camera 50.0 s ~ laptop 1000.0 - 46 ms airtime
+    info = P.RoiInfo(node=1, seq=1, ack_req=False, track=4, roi=0, w=32, h=32, tile=32, codec=0, quality=30,
+                     n_tiles=1, t_s=51.0)
+    st.handle(info, -80, 5, t_rx=1002.5)
+    st.handle(P.RoiTile(node=1, seq=2, ack_req=False, track=4, roi=0, index=0, data=b"x"), -80, 5, t_rx=1003.0)
+    st.finish_roi()
+    assert abs(st.last_timing["taken_to_done_s"] - (1003.0 - (1001.0 - G.DETECT_AIR_S))) < 1e-6
+    old = P.RoiInfo(node=1, seq=3, ack_req=False, track=4, roi=1, w=32, h=32, tile=32, codec=0, quality=30,
+                    n_tiles=1, t_s=None)  # older camera: no capture time, no crash
+    st.handle(old, -80, 5, t_rx=1004.0)
+    st.finish_roi()
+    assert st.last_timing["taken_to_done_s"] is None
