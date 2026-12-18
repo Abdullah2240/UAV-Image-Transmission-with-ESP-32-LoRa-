@@ -130,6 +130,8 @@ h2{font-size:14px;margin:0 0 10px;color:var(--mut);font-weight:600;text-transfor
 .agree{padding:6px 12px;font-size:13px;font-weight:600;border-bottom:1px solid var(--line)}
 .agree.ok{background:color-mix(in srgb,var(--ok) 12%,transparent)}.agree.warn{background:color-mix(in srgb,var(--warn) 14%,transparent)}
 .agree.m{background:transparent}
+.card.dim{opacity:.55}.card.dim:hover{opacity:1}
+.sub{font-size:13px;color:var(--mut);margin:-4px 0 10px}
 </style></head><body>
 <header><h1>Search &amp; rescue over LoRa: live</h1>
 <span class="stat"><span id="gdot" class="dot"></span><b id="gstate">starting</b></span>
@@ -139,7 +141,7 @@ h2{font-size:14px;margin:0 0 10px;color:var(--mut);font-weight:600;text-transfor
 <span class="stat">laptop check <b id="model">-</b></span></header>
 <div class="layout"><div>
 <div class="panel"><h2>Receiving now</h2><div id="now" class="empty">No picture on the way.</div></div>
-<h2>Pictures received</h2><div id="cards" class="grid"></div><div id="nocards" class="empty">Waiting for the first picture...</div>
+<h2>Pictures received</h2><div class="sub">Pictures both models call a person come first, newest first; pictures the laptop rejects are faded, below.</div><div id="cards" class="grid"></div><div id="nocards" class="empty">Waiting for the first picture...</div>
 </div><div class="panel"><h2>What came in</h2><ul id="feed" class="feed"></ul></div></div>
 <script>
 const $=id=>document.getElementById(id);
@@ -151,6 +153,7 @@ function line(parent,cls,text){parent.appendChild(el("span",cls||"m",text))}
 function card(c){
   const d=el("div","card"),img=el("img");img.src=c.file;img.alt="person "+c.track;d.appendChild(img);
   // Two verdicts side by side: what the camera's model decided on the drone, and what the laptop's model says.
+  if(c.ground_conf!=null&&!c.check_ok)d.classList.add("dim");  // the laptop sees no person: shown faded, further down
   const ck=el("div","checks"),cam=el("div","chk"),lap=el("div","chk");
   cam.appendChild(el("span","who","Camera model"));
   const lv=c.level>=2?"likely person":c.level?"possible person":"sent";
@@ -192,7 +195,8 @@ function render(s){
     info.appendChild(el("div","m",s.live.w+"×"+s.live.h+" px, quality "+s.live.q+(s.live.why?" · sent because "+s.live.why:"")));
     info.appendChild(el("div","m","started "+hms(s.live.since)));now.appendChild(info)}
   else if(!s.live&&lastLive!==-2){lastLive=-2;now.className="empty";now.textContent="No picture on the way."}
-  if(s.cards.length!==shown){const box=$("cards");box.textContent="";for(const c of s.cards.slice().reverse())box.appendChild(card(c));shown=s.cards.length}
+  if(s.cards.length!==shown){const box=$("cards");box.textContent="";const order=s.cards.slice().reverse();  // newest first, then confirmed people ahead of rejected ones
+    order.sort((a,b)=>(b.check_ok!==false)-(a.check_ok!==false));for(const c of order)box.appendChild(card(c));shown=s.cards.length}
   $("nocards").style.display=s.cards.length?"none":"block";
   const f=$("feed");f.textContent="";for(const e of s.events){const li=el("li");li.appendChild(el("span","tm",hms(e.t)));
     li.appendChild(el("span","k",e.kind));li.appendChild(document.createTextNode(e.text));f.appendChild(li)}}

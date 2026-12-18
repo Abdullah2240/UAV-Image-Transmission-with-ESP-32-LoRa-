@@ -48,6 +48,27 @@ def colour_fix(img: "Image.Image") -> "Image.Image":
     return Image.fromarray(np.round(out).astype(np.uint8), "RGB")
 
 
+# The camera measures a person's clothing colour on its own (green-tinted) image and sends the raw value.
+# Faint greens and yellow-greens are mostly that tint, so below this saturation they are named grey/black/white.
+# On 282 descriptions from 15-18 Dec: "lime"/"green" names went from 148 to 42.
+TINT_SATURATION = 0.45
+
+
+def corrected_rgb(rgb: tuple[int, int, int]) -> tuple[int, int, int]:
+    """The camera's clothing colour with the same green-cast gains as the pictures."""
+    return tuple(min(255, round(c * g)) for c, g in zip(rgb, COLOUR_GAIN))
+
+
+def describe_colour(rgb: tuple[int, int, int]) -> str:
+    """Clothing colour word after undoing the camera's green cast."""
+    import colorsys
+    fixed = corrected_rgb(rgb)
+    h, s, v = colorsys.rgb_to_hsv(*(c / 255 for c in fixed))
+    if 60 <= h * 360 <= 170 and s < TINT_SATURATION:
+        return "black" if v < 0.2 else "grey" if v < 0.75 else "white"
+    return P.colour_name(fixed)
+
+
 def picture_balance(canvas: "Image.Image", boxes: list[tuple[int, int, int, int]]) -> "Image.Image":
     """Gentle per-picture white balance over the received tiles only (boxes), so the grey filler stays neutral."""
     if not boxes:
@@ -60,8 +81,14 @@ def picture_balance(canvas: "Image.Image", boxes: list[tuple[int, int, int, int]
     mean = mid.mean(axis=0)
     gain = np.clip(np.sqrt(mean.mean() / np.maximum(mean, 1)), *PICTURE_BALANCE_LIMITS)
     for x0, y0, x1, y1 in boxes:
-        a[y0:y1, x0:x1] = np.clip(a[y0:y1, x0:x1] * gain, 0, 255)
+        tile = a[y0:y1, x0:x1]
+        # Lights and windows were already made neutral by colour_fix: leave bright pixels out of this extra balance,
+        # or a green-heavy picture pushes them pink (18 Dec run: bright areas +15.5 pink before this).
+        keep = np.clip((tile.min(axis=2, keepdims=True) - HIGHLIGHT_FROM) / 60.0, 0, 1)
+        a[y0:y1, x0:x1] = np.clip(tile * (gain * (1 - keep) + keep), 0, 255)
     return Image.fromarray(np.round(a).astype(np.uint8), "RGB")
+
+
 EOI = b"\xff\xd9"
 
 # The laptop's second opinion calls a picture a person from this score. Set on 17 Dec for plain YOLO11m: it scores small
@@ -316,7 +343,7 @@ class GroundStation:
                     print(f"DETECT{lvl} t={p.t_s:.1f}s track {q.track} conf {q.conf:.2f} at E{q.east_m:+.1f} N{q.north_m:+.1f} m "
                           f"(rssi {rssi:.0f} dBm, snr {snr:.1f} dB{late})")
         elif isinstance(p, P.Describe):
-            colour = P.colour_name(p.rgb)
+            colour = describe_colour(p.rgb) if self.fix_colour else P.colour_name(p.rgb)
             pose = {P.POSE_UPRIGHT: "upright", P.POSE_LYING: "lying down"}.get(p.pose, "posture unclear")
             self.described[p.track] = f"{colour}, {pose}"
             with open(self._people, "a", newline="") as f:

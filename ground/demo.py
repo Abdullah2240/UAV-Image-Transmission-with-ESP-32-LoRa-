@@ -263,7 +263,7 @@ class DemoStation(G.GroundStation):
             key = (p.track, p.roi)
             self._bytes[key] = self._bytes.get(key, 0) + (0 if p.index in self.buffers.get(key, {}) else len(p.data))
         if isinstance(p, P.Describe):
-            self._rgb[p.track] = "#%02x%02x%02x" % p.rgb
+            self._rgb[p.track] = "#%02x%02x%02x" % (G.corrected_rgb(p.rgb) if self.fix_colour else p.rgb)
         if isinstance(p, P.Hello):
             super().handle(p, rssi, snr, t_rx)  # finishes the open picture under the old session first
             self._rgb.clear()

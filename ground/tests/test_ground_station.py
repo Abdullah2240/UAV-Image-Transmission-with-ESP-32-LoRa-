@@ -350,3 +350,9 @@ def test_picture_balance_leaves_missing_tile_grey(tmp_path):
     assert tuple(out[0, 40]) == G.GREY  # the filler for the missing tile is untouched
     r, g, b = out[0, 0].astype(int)
     assert g - (r + b) / 2 < 140 - 95  # the received tile got less green
+
+
+def test_clothing_colour_ignores_the_camera_tint():
+    assert G.describe_colour((60, 90, 62)) in ("grey", "black")  # a dark grey jacket through the green cast
+    assert G.describe_colour((20, 160, 30)) in ("lime", "green", "dark green")  # really green clothes stay green
+    assert "red" in G.describe_colour((200, 30, 30))
