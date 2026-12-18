@@ -35,9 +35,11 @@ import live_page as L  # noqa: E402
 import packets as P  # noqa: E402
 
 MODELS = HERE.parent / "detector" / "data" / "models"
-# Plain YOLO11m first: it ranked the camera's own pictures best on 17 Dec (detector/results/verify_yolo11m/README.md).
+# Plain RT-DETR-L first: on 18 Dec it ranked the camera's own pictures best of 8 open models (detector/results/laptop_models_18dec.md):
+# 28 of 37 people found, 1 of 17 empty pictures called a person, against 21 and 0 for YOLO11m, which comes next.
 # The fine-tuned verify_yolo11m.pt is not listed: it called 10 of 17 empty camera pictures a person. Use --verify to try it.
-TRAINED_CHOICES = [MODELS / "yolo11m.pt", HERE.parent / "detector" / "results" / "practice_afo_coco" / "best.pt"]
+TRAINED_CHOICES = [MODELS / "rtdetr-l.pt", MODELS / "yolo11m.pt",
+                   HERE.parent / "detector" / "results" / "practice_afo_coco" / "best.pt"]
 TRAINED = next((p for p in TRAINED_CHOICES if p.exists()), TRAINED_CHOICES[0])
 
 

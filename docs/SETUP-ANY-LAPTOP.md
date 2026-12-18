@@ -34,16 +34,18 @@ Python 3.12. The environment lives in `sim/.venv`; it is ignored by git.
 
 Below, `PY` means `sim\.venv\Scripts\python` (Windows) or `sim/.venv/bin/python` (Mac/Linux).
 
-## 2. The laptop's person model (once, 40 MB, not in git)
+## 2. The laptop's person model (once, 66 MB, not in git)
 
-The gallery double-checks every picture with plain YOLO11m (chosen 17 Dec: 21 of 37 camera people found, 0 of 17 empty
-pictures called a person; see `detector/results/verify_yolo11m/README.md`).
+The gallery double-checks every picture with plain RT-DETR-L at a 38% cutoff (chosen 18 Dec, best of 8 open models on the
+camera's own pictures: 28 of 37 people found, 1 of 17 empty pictures called a person; see
+`detector/results/laptop_models_18dec.md`).
 
 ```
 mkdir detector/data/models        (Mac/Linux: mkdir -p detector/data/models)
-curl -L -o detector/data/models/yolo11m.pt https://github.com/ultralytics/assets/releases/download/v8.3.0/yolo11m.pt
+curl -L -o detector/data/models/rtdetr-l.pt https://github.com/ultralytics/assets/releases/download/v8.3.0/rtdetr-l.pt
 ```
-(Windows: write `curl.exe`.) Without it the demo double-checks with our older model (`detector/results/practice_afo_coco/best.pt`, in git) at a
+(Windows: write `curl.exe`.) If it is missing, the demo falls back to `yolo11m.pt` (same folder, 10% cutoff, 21 of 37 found),
+then to our older model (`detector/results/practice_afo_coco/best.pt`, in git) at a
 25% cutoff, which found far fewer of the camera's people.
 
 ## 3. Flash the boards (once per firmware change)

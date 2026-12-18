@@ -68,7 +68,9 @@ EOI = b"\xff\xd9"
 # people low (most under 0.25) but no empty camera picture above 0.03, so 0.10 finds 21 of 37 camera people, 0 of 17 false.
 VERIFY_PERSON_MIN = 0.10
 # Other models keep the cutoff they were used with before (our first SAR fine-tune: 0.25).
-VERIFY_CUTOFFS = {"yolo11m.pt": 0.10}
+VERIFY_CUTOFFS = {"yolo11m.pt": 0.10,
+                  # 18 Dec, camera pictures: 0.38 finds 28/37 people, 1/17 false; today's run 3/3 people, 0/2 false
+                  "rtdetr-l.pt": 0.38}
 
 
 def verify_cutoff(weights: str) -> float:
@@ -428,9 +430,9 @@ class GroundStation:
 
 def yolo_verifier(weights: str):
     """Second opinion on the ground: person confidence of a YOLO model on the rebuilt ROI."""
-    from ultralytics import YOLO
+    from ultralytics import RTDETR, YOLO
 
-    model = YOLO(weights)
+    model = (RTDETR if "rtdetr" in Path(weights).name.lower() else YOLO)(weights)
 
     def check(img: Image.Image) -> float:
         s = 256 / img.height
