@@ -99,11 +99,11 @@ def test_firmware_head_constants_match():
     assert f"#define IN_W {D.IN_W}" in src and f"#define IN_H {D.IN_H}" in src
 
 
-MODEL = ROOT / "detector" / "results" / "esp_det" / "model.tflite"
+MODEL = ROOT / "detector" / "results" / "esp_det_v2" / "model.tflite"  # the one in the firmware
 FW_CPP = ROOT / "firmware" / "src" / "sender" / "tflm" / "person_det_model_data.cpp"
 
 
-@pytest.mark.skipif(not MODEL.exists(), reason="no trained detector in detector/results/esp_det")
+@pytest.mark.skipif(not MODEL.exists(), reason="no trained detector in detector/results/esp_det_v2")
 def test_firmware_holds_the_trained_model_and_it_fits():
     data = MODEL.read_bytes()
     assert C.read_c_array(FW_CPP.read_text().replace("g_person_det_model", "g_person_detect_model")) == data
@@ -134,3 +134,42 @@ def test_two_grid_targets_give_big_people_to_the_last_grid():
     t2 = D.make_targets(big, 2)
     assert len(t3) == 3 and t3[1][..., 0].sum() == 0 and t3[2][..., 0].sum() == 1
     assert len(t2) == 2 and t2[1][..., 0].sum() == 1
+
+
+def test_ignore_boxes_are_neither_person_nor_background():
+    t8 = D.make_targets(np.zeros((0, 4), np.float32), ignore=np.array([[0, 0, 40, 40]], np.float32))[0]
+    assert t8[..., 0].sum() == 0 and t8[1, 1, 5] == 0 and t8[10, 15, 5] == 1
+
+
+def test_camera_look_and_closeups_keep_shapes_and_boxes_inside():
+    img = np.full((144, 192), 90, np.uint8)
+    boxes = np.array([[60, 20, 100, 130]], np.float32)
+    rng = np.random.default_rng(3)
+    big = 0
+    for _ in range(60):
+        x, b, ign = T.augment_full(img, boxes, rng, closeup=1.0, camera=1.0)
+        assert x.shape == (D.IN_H, D.IN_W) and x.dtype == np.uint8
+        for bb in list(b) + list(ign):
+            assert 0 <= bb[0] <= bb[2] <= D.IN_W and 0 <= bb[1] <= bb[3] <= D.IN_H
+        big += any(bb[3] - bb[1] >= 0.5 * D.IN_H for bb in b)
+    assert big >= 20  # close-ups: the person fills at least half the frame height
+
+
+def test_camera_frames_are_zoomed_without_grey_bands():
+    img = np.full((144, 192), 250, np.uint8)
+    rng = np.random.default_rng(0)
+    for _ in range(30):
+        x, _, _ = T.augment_full(img, np.zeros((0, 4), np.float32), rng, zoom=(0.95, 1.6))
+        assert (x == 128).mean() < 0.02
+
+
+def test_batch_mix_counts_add_up():
+    cache = {"x": np.zeros((4, 144, 192), np.uint8), "boxes": np.zeros((0, 4), np.float32), "n": np.zeros(4, int),
+             "src": np.array([0, 0, 1, 1])}
+    extra = {"cam_x": np.zeros((2, 144, 192), np.uint8), "cam_boxes": np.array([[1, 1, 50, 90]], np.float32),
+             "cam_n": np.array([1, 0]), "neg_x": np.zeros((3, 144, 192), np.uint8)}
+    pools = T.cache_pools(cache, 64, extra=extra, mix=(0.42, 0.38, 0.12, 0.08))
+    assert [p.name for p in pools] == ["water", "everyday", "camera", "empty"]
+    assert sum(p.per_batch for p in pools) == 64 and len(pools[2].boxes[0]) == 1
+    x, targets = next(T.Batches(pools, 64, 1, 0, workers=1).epoch(0))
+    assert x.shape == (64, D.IN_H, D.IN_W, 1) and len(targets) == len(D.HEADS)

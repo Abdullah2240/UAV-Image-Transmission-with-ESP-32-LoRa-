@@ -20,9 +20,10 @@ IN_W, IN_H = 160, 120            # model input: the VGA frame shrunk 4x
 # head (5x4) is for people filling much of the frame, close to the camera; models with only the first two heads
 # still decode correctly (zip stops at the outputs there are).
 HEADS = ((8, 16.0, (0.0, 48.0)), (16, 48.0, (32.0, 96.0)), (32, 100.0, (80.0, 1e9)))
-# Added to each head's objectness logit before the cutoff (firmware HEAD_LOGIT_OFFSET): calibrates the bigger-people
-# grids, which score lower than the stride-8 grid (eval_det.py --offsets 0,1.1,1.1).
-HEAD_LOGIT_OFFSETS = (0.0, 1.1, 1.1)
+# Added to each head's objectness logit before the cutoff (firmware HEAD_LOGIT_OFFSET), for model v2
+# (results/esp_det_v2): makes one cutoff fair to all grids, shifted so that cutoff is the firmware's DET_MIN 0.40
+# (calibrate_det.py).
+HEAD_LOGIT_OFFSETS = (-1.5, -0.1, -0.4)
 MIN_BOX_PX = 3.0                 # smaller people are not learned (and not punished as background either)
 
 
@@ -53,7 +54,7 @@ def head_shapes():
     return [((IN_H + st - 1) // st, (IN_W + st - 1) // st) for st, _, _ in HEADS]
 
 
-def make_targets(boxes: np.ndarray, n_heads: int | None = None):
+def make_targets(boxes: np.ndarray, n_heads: int | None = None, ignore: np.ndarray | None = None):
     """boxes in input px -> per head an array gh x gw x 6: [obj, dx, dy, log_w, log_h, weight].
 
     n_heads: for a model with only the first n_heads grids (the committed 2-grid model); the last of them then
@@ -61,7 +62,10 @@ def make_targets(boxes: np.ndarray, n_heads: int | None = None):
 
     weight: 1 = learn this cell (person or background), 0 = ignore: every cell whose centre lies on a person (of
     any size: a big person's body must not be taught as background on the small-people grid), the cells around
-    a person's centre, and tiny people."""
+    a person's centre, and tiny people.
+
+    ignore: boxes (x0 y0 x1 y1) of people mostly cut off by the frame edge: cells whose centre is on them are not
+    taught either way (a bare shoulder at the edge is neither a person to box nor background)."""
     out = []
     n_heads = n_heads or len(HEADS)
     for k, ((st, anchor, (lo, hi)), (gh, gw)) in enumerate(zip(HEADS[:n_heads], head_shapes()[:n_heads])):
@@ -70,7 +74,7 @@ def make_targets(boxes: np.ndarray, n_heads: int | None = None):
         t = np.zeros((gh, gw, 6), np.float32)
         t[..., 5] = 1.0
         ccx, ccy = (np.arange(gw) + 0.5) * st, (np.arange(gh) + 0.5) * st
-        for x0, y0, x1, y1 in boxes:
+        for x0, y0, x1, y1 in list(boxes) + (list(ignore) if ignore is not None else []):
             on = (ccy[:, None] >= y0) & (ccy[:, None] <= y1) & (ccx[None, :] >= x0) & (ccx[None, :] <= x1)
             t[..., 5][on] = 0.0
         for x0, y0, x1, y1 in boxes:

@@ -81,13 +81,12 @@ The cache is every `sar-practice` picture letterboxed to 4:3 and turned into cam
 random zoom has room; val 160x120), as `x` (pictures), `boxes` (x0 y0 x1 y1 in those pixels), `n` (boxes per
 picture), `src` (0 = AFO water, 1 = COCO everyday) and `names`. Training draws half its pictures from each.
 
-**Before using `sender_demo_det`: recalibrate the send rules.** Its detection cutoff (0.70) is above the policy's
-possible and likely averages (0.50, 0.65 in `sar_policy.h` `PolicyConfig`), so every person that passes gets a
-POSSIBLE picture and a LIKELY upgrade a frame later and the averaging rules decide nothing. Set `PolicyConfig` from
-this model's scores on real camera frames first (the firmware prints a warning at start until then).
+**Send rules:** since model v2 (below) the detection cutoff is 0.40, below the policy's possible and likely averages
+(0.50, 0.65 in `sar_policy.h` `PolicyConfig`), so the averaging rules decide again. Their numbers are not yet tuned to
+this model's scores (see v2).
 
 Firmware: env `sender_demo_det` (flag `USE_TFDET`, `firmware/src/sender/detector_tfdet.cpp`, model bytes in
-`tflm/person_det_model_data.cpp`). Copy `detector/results/esp_det/person_det_model_data.cpp` there after retraining.
+`tflm/person_det_model_data.cpp`). Copy the `person_det_model_data.cpp` that train_det.py writes there after retraining.
 
 Results on the 1,730 `sar-practice` test pictures (8,193 people), both models int8 as the firmware runs them;
 found = a reported box contains the person's centre (generous to the quarters); old scheme without its colour
@@ -117,3 +116,62 @@ false boxes on glare; the old scheme found 2 of them. Nobody labelled those phot
 
 Next: more training
 with close, big, indoor people (the user's camera photos, labelled) before it replaces the classifier in the demo.
+
+## Model v2: trained on the camera's own view (18 Dec 2026, in the firmware)
+
+`detector/results/esp_det_v2/` (int8 model, numbers only). Three grids (stride 8, 16, 32), started from the model
+above, 40 rounds of 400 batches of 64 (24 min, M3 Pro CPU). 123k parameters, 10.5 M MACs per frame (~150 ms
+estimated at 160 MHz, not measured), 193 KB flatbuffer, arena estimate 77 KB, only CONV_2D and DEPTHWISE_CONV_2D.
+
+What changed in training (`train_det.py --extra --mix --camera-look`):
+- each batch of 64: 27 water (AFO), 24 everyday (COCO), 8 of the camera's own labelled frames, 5 empty camera views
+- the camera's look on half the everyday pictures (a sixth of the water ones): dim or dark exposure, ceiling-light
+  glare, focus or motion blur, JPEG blocks, noise (`camera_look`)
+- close-ups: a person zoomed to fill 30-100% of the frame height, a third of them head and shoulders only, often cut
+  off at the edge; people mostly outside the frame are neither person nor background (`ignore` boxes)
+- the camera's frames are only zoomed in (never shown small with grey bands, which the camera never produces)
+
+The camera data (`make_camera_set.py`; the photos show faces, so they and everything made from them stay out of
+git): 13 VGA frames from the 16 Dec demo, boxed by RT-DETR-L at 640 and corrected by eye. Split by scene: 7 frames
+(13 people; 1 unclear frame left out) for training, 5 frames (12 people, 1 empty) for testing. 180 empty views for
+training: pieces of the training frames away from people (ceiling, lights) and 10 of the 19 received crops labelled
+nobody. Test crops: the 40 received crops labelled person and the other 9 empty ones, each letterboxed into the frame.
+
+`calibrate_det.py --max-empty 0.12` picks the grid offsets (0, 1.4, 1.1 relative; without the empty-picture limit it
+would take 0, 1.1, 1.8: everyday 43% but 22% of empty pictures get a box), then shifts them all so the cutoff is 0.40:
+`HEAD_LOGIT_OFFSET = {-1.5, -0.1, -0.4}`, `DET_MIN 0.40`.
+
+Test set (1,730 sar-practice pictures), at most 0.25 false boxes per picture:
+
+| | all | water | everyday | over 160 px | empty pictures with a box |
+|---|---|---|---|---|---|
+| Old: quarters + whole | 15% | 5% | 54% | 73% | 11% |
+| Detector v1 + offsets 1.1 | 34% | 36% | 25% | 51% | 5% |
+| **v2** | **40%** | **40%** | **41%** | **76%** | 11% |
+
+The camera's own held-out pictures (`eval_camera.py`, each model at its firmware cutoff):
+
+| | people found in 5 frames (box also tight) | false boxes | person crops with a box | empty crops with a box |
+|---|---|---|---|---|
+| Old: quarters + whole (0.55) | 1 of 12 (1) | 0 | 24 of 40 | 2 of 9 |
+| Detector v1 (0.70) | 5 of 12 (5) | 1 | 20 of 40 | 1 of 9 |
+| **v2 (0.40)** | **11 of 12 (10)** | 3 | **38 of 40** | 3 of 9 |
+
+Few camera pictures: 12 people is a small test, so read those as a strong hint, not a measurement.
+
+Scores (`score_distribution.json`): v2's boxes on real people score 0.42-0.60 (median 0.48, 4-6% reach 0.65, almost
+none 0.85); false boxes 0.41-0.55. With the shared `PolicyConfig` (0.50 / 0.65 / 0.85) about half the people reach
+POSSIBLE and few reach LIKELY. Proposed for this detector: possible_mean 0.45, likely_mean 0.52, strong_conf 0.60
+(strong_hits 2 of 3). Not applied: `PolicyConfig` is one setting for every build.
+
+Rebuild:
+
+```
+python detector/esp/build_det_cache.py --data detector/data/sar-practice --out <cache>
+python detector/esp/make_camera_set.py --frames <photos> --labels <frame_labels.json> \
+    --crops-labels detector/camera_crop_labels.json --crop-root ground/out --out <private dir>
+python detector/esp/train_det.py --cache <cache> --extra <private dir>/camera_train.npz --mix 0.42,0.38,0.12,0.08 \
+    --camera-look 0.5 --warm detector/results/esp_det/model.keras --epochs 40 --steps 400 --lr 2e-3 --min-battery 25 --out <out>
+python detector/esp/calibrate_det.py --cache <cache> --model <out>/model.tflite --cutoff 0.40 --max-empty 0.12
+python detector/esp/eval_camera.py --test <private dir>/camera_test.npz --model v2=<out>/model.tflite:-1.5,-0.1,-0.4:0.40
+```

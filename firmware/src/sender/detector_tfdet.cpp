@@ -2,8 +2,8 @@
 // the model (detector/esp/train_det.py) runs once and returns two or three grids of cells; every cell sure enough becomes a
 // box of its own size around a person (vision::decode_grid), overlapping boxes are merged. This replaces the four
 // quarters + whole frame of detector_tflm.cpp, which could only say which quarter held a person.
-// Estimated ~140 ms per frame on the AI-Thinker at 160 MHz (sender_demo) from the MAC count (9.6 M vs 7.2 M for the old model's
-// 103 ms check); not yet measured on the board.
+// Estimated ~150 ms per frame on the AI-Thinker at 160 MHz (sender_demo) from the MAC count (10.5 M vs 7.2 M for the old
+// model's 103 ms check); not yet measured on the board.
 #ifdef USE_TFDET
 #include <Arduino.h>
 #include <esp_heap_caps.h>
@@ -18,12 +18,13 @@
 #include "vision.h"
 #include "camlog.h"  // last: routes Serial to the camera log
 
-// 0.70 gives 0.39 false boxes per picture on the test set with the offsets below (eval_det.py; 0.35 gives ~6).
-// !!! NOT READY FOR THE DEMO: the send rules are not calibrated for this detector. DET_MIN (0.70) is above the
-// !!! policy's possible_mean (0.50) and likely_mean (0.65) (sar_policy.h PolicyConfig), so every person that passes
-// !!! gets a POSSIBLE picture and a LIKELY upgrade a frame later: the averaging rules decide nothing. Recalibrate
-// !!! PolicyConfig from this model's scores on real frames before using sender_demo_det (detector/esp/README.md).
-#define DET_MIN 0.70f
+// Model v2 (18 Dec, detector/results/esp_det_v2): the grids' offsets below are shifted so this cutoff gives at most
+// 0.25 false boxes per test picture (detector/esp/calibrate_det.py). It is below the send rules' averages
+// (possible_mean 0.50, likely_mean 0.65 in sar_policy.h), so those still decide something. This model's scores are
+// compressed, though: real people score 0.42-0.60 (median 0.48), so with the current PolicyConfig about half the
+// people reach POSSIBLE and few reach LIKELY. Proposed for this detector (not applied: PolicyConfig is shared by all
+// builds): possible_mean 0.45, likely_mean 0.52, strong_conf 0.60 (detector/esp/README.md).
+#define DET_MIN 0.40f
 #define DET_MARGIN 0.10f    // context around each box, per side, so the picture shows the whole person
 #define IN_W 160
 #define IN_H 120
@@ -36,10 +37,10 @@
 #define N_HEADS 3
 static const int HEAD_STRIDE[N_HEADS] = {8, 16, 32};
 static const float HEAD_ANCHOR[N_HEADS] = {16.0f, 48.0f, 100.0f};
-// Added to each grid's objectness logit before the cutoff (det_common.HEAD_LOGIT_OFFSETS). The bigger-people grids
-// score lower than the stride-8 grid; without this, one cutoff hides them (everyday people 2% found -> 25%,
-// people over 160 px 4% -> 51%, water unchanged, on the test set at 0.25 false boxes per picture).
-static const float HEAD_LOGIT_OFFSET[N_HEADS] = {0.0f, 1.1f, 1.1f};
+// Added to each grid's objectness logit before the cutoff (det_common.HEAD_LOGIT_OFFSETS). The grids score on
+// different scales; these make one cutoff fair to all three (calibrate_det.py: at most 0.25 false boxes per test
+// picture, then all shifted together so that cutoff is DET_MIN).
+static const float HEAD_LOGIT_OFFSET[N_HEADS] = {-1.5f, -0.1f, -0.4f};
 
 static tflite::MicroInterpreter* interp = nullptr;
 static TfLiteTensor* input = nullptr;
@@ -88,7 +89,7 @@ static bool model_begin() {
   interp = it;
   input = it->input(0);
   Serial.printf("person detector: %u outputs\n", (unsigned)it->outputs_size());
-  Serial.println("person detector: WARNING send rules not calibrated for this model (detector/esp/README.md)");
+  Serial.println("person detector: note: send rules (PolicyConfig) not tuned for this model's scores (detector/esp/README.md)");
   return it->outputs_size() >= 2 && it->outputs_size() <= N_HEADS;
 }
 

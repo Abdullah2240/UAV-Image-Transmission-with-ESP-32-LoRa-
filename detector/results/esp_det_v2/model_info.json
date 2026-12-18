@@ -1,0 +1,20 @@
+{
+  "params": 122823,
+  "macs": 10478880,
+  "old_classifier_macs": 7157888,
+  "est_ms_per_frame": 151,
+  "flatbuffer_bytes": 192744,
+  "arena_estimate_bytes": 76800,
+  "ops": [
+    "CONV_2D",
+    "DEPTHWISE_CONV_2D"
+  ],
+  "input_scale": 0.007843137718737125,
+  "input_zero_point": -1,
+  "epochs": 40,
+  "epochs_planned": 40,
+  "steps": 400,
+  "batch": 64,
+  "train_minutes": 23.6,
+  "val_pictures": 1730
+}

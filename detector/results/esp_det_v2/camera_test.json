@@ -1,0 +1,47 @@
+{
+ "old quarters + whole (0.55)": {
+  "frames": {
+   "people": 12,
+   "found": 1,
+   "found_tight": 1,
+   "false_boxes": 0,
+   "frames": 5
+  },
+  "crops": {
+   "person_crops": 40,
+   "person_crops_with_box": 24,
+   "empty_crops": 9,
+   "empty_crops_with_box": 2
+  }
+ },
+ "current detector (firmware 0.70) (0.70)": {
+  "frames": {
+   "people": 12,
+   "found": 5,
+   "found_tight": 5,
+   "false_boxes": 1,
+   "frames": 5
+  },
+  "crops": {
+   "person_crops": 40,
+   "person_crops_with_box": 20,
+   "empty_crops": 9,
+   "empty_crops_with_box": 1
+  }
+ },
+ "v2 (0.40)": {
+  "frames": {
+   "people": 12,
+   "found": 11,
+   "found_tight": 10,
+   "false_boxes": 3,
+   "frames": 5
+  },
+  "crops": {
+   "person_crops": 40,
+   "person_crops_with_box": 38,
+   "empty_crops": 9,
+   "empty_crops_with_box": 3
+  }
+ }
+}
