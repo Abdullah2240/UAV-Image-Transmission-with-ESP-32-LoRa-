@@ -181,6 +181,10 @@ def _check_text_for(conf):
     return {"check": f"laptop check: {'person' if ok else 'probably not a person'} ({conf:.0%})", "check_ok": ok}
 
 
+# Plain names for the laptop's models, shown on each picture card.
+LAPTOP_MODEL_NAMES = {"rtdetr-l.pt": "RT-DETR-L", "yolo11m.pt": "YOLO11m", "best.pt": "our YOLO11n (AFO+COCO)"}
+
+
 # The picture's own rule gives its level; the track's latest level may have risen since.
 _RULE_LEVEL = {P.RULE_POSSIBLE_MEAN: 1, P.RULE_LIKELY_MEAN: 2, P.RULE_LIKELY_STRONG: 2}
 
@@ -190,6 +194,7 @@ class DemoStation(G.GroundStation):
 
     def __init__(self, out: Path, verifier=None, header_dir: Path | None = None):
         super().__init__(out, verifier, header_dir=header_dir)
+        self.laptop_model = None
         self.info = {"rois": [], "tracks": set(), "signal": "-"}
         self.live = L.LiveState(self.out)
         self.model: str | None = None  # shown in the live page's header
@@ -285,7 +290,9 @@ class DemoStation(G.GroundStation):
                                           rgb=self._rgb.get(r.track), why=P.why_sent(r),
                                           level=_RULE_LEVEL.get(r.rule, self.levels.get(r.track, 0)),
                                           desc=self.described.get(r.track), pos=self.pos.get(r.track), n=r.n_tiles,
-                                          signal=self.info["signal"], **self._check_text(conf)))
+                                          signal=self.info["signal"], cam_score=round(r.score, 2) if r.score else None,
+                                          laptop_model=self.laptop_model, cutoff=G.VERIFY_PERSON_MIN,
+                                          **self._check_text(conf)))
             write_gallery(self.out, self, self.info)
             lost = f", {len(self.last_missing)} piece(s) lost" if self.last_missing else ", complete"
             self.live.live = None
@@ -347,6 +354,7 @@ def main():
         verifier = G.yolo_verifier(weights)
     st = DemoStation(out, verifier, header_dir=HERE / "out" / "headers")  # shared: a relaunch still decodes
     st.model = f"{Path(weights).name}, person from {G.VERIFY_PERSON_MIN:.0%}" if weights else None
+    st.laptop_model = LAPTOP_MODEL_NAMES.get(Path(weights).name, Path(weights).stem) if weights else None
     gallery = write_gallery(out, st, st.info)
     st.live.set_gateway("replay" if a.replay else "connecting")
     st.write_live()

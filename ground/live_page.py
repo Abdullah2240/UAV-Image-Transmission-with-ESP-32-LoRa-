@@ -21,6 +21,9 @@ from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 
+# What the camera runs in the default build (sender_demo_nn), shown on each card next to the laptop's verdict.
+CAMERA_MODEL = "ESP32 on-board model (96×96 grey, 4 quarters + whole frame)"
+
 class LiveState:
     """What the page shows. Written to state.json by write()."""
 
@@ -50,7 +53,7 @@ class LiveState:
         data = {"now": time.time(), "gateway": self.gateway, "packets": self.packets, "bad": self.bad,
                 "last_rx": self.last_rx, "online_since": self.online_since, "signal": signal, "people": people,
                 "model": model, "live": self.live, "live_version": self.live_version, "events": list(self.events),
-                "cards": cards}
+                "cards": cards, "camera_model": CAMERA_MODEL}
         with self._lock:  # the packet loop and the status thread both write
             tmp = self.out / "state.json.tmp"
             tmp.write_text(json.dumps(data, default=str), encoding="utf8")
@@ -120,6 +123,13 @@ h2{font-size:14px;margin:0 0 10px;color:var(--mut);font-weight:600;text-transfor
 .feed .tm{color:var(--mut);font-variant-numeric:tabular-nums;margin-right:6px}
 .k{font-size:11px;font-weight:650;padding:0 5px;border-radius:4px;margin-right:6px;border:1px solid var(--line)}
 .empty{color:var(--mut);padding:30px 0}
+.checks{display:grid;grid-template-columns:1fr 1fr;border-bottom:1px solid var(--line)}
+.chk{padding:8px 12px;display:grid;gap:2px;align-content:start}.chk+.chk{border-left:1px solid var(--line)}
+.chk .who{font-size:11px;font-weight:650;text-transform:uppercase;letter-spacing:.04em;color:var(--mut)}
+.chk .v{font-weight:700;font-size:15px}.chk .s{font-size:12px;color:var(--mut)}
+.agree{padding:6px 12px;font-size:13px;font-weight:600;border-bottom:1px solid var(--line)}
+.agree.ok{background:color-mix(in srgb,var(--ok) 12%,transparent)}.agree.warn{background:color-mix(in srgb,var(--warn) 14%,transparent)}
+.agree.m{background:transparent}
 </style></head><body>
 <header><h1>Search &amp; rescue over LoRa: live</h1>
 <span class="stat"><span id="gdot" class="dot"></span><b id="gstate">starting</b></span>
@@ -140,10 +150,24 @@ let shown=0,lastLive=-1,state=null;
 function line(parent,cls,text){parent.appendChild(el("span",cls||"m",text))}
 function card(c){
   const d=el("div","card"),img=el("img");img.src=c.file;img.alt="person "+c.track;d.appendChild(img);
+  // Two verdicts side by side: what the camera's model decided on the drone, and what the laptop's model says.
+  const ck=el("div","checks"),cam=el("div","chk"),lap=el("div","chk");
+  cam.appendChild(el("span","who","Camera model"));
+  const lv=c.level>=2?"likely person":c.level?"possible person":"sent";
+  cam.appendChild(el("span","v "+(c.level>=2?"ok":"warn"),lv+(c.cam_score!=null?" · "+Math.round(c.cam_score*100)+"%":"")));
+  cam.appendChild(el("span","s",(state&&state.camera_model)||"ESP32 on-board model"));
+  if(c.why)cam.appendChild(el("span","s","Rule: "+c.why));
+  lap.appendChild(el("span","who","Laptop model"));
+  if(c.ground_conf!=null){
+    lap.appendChild(el("span","v "+(c.check_ok?"ok":"bad"),(c.check_ok?"person":"not a person")+" · "+Math.round(c.ground_conf*100)+"%"));
+    lap.appendChild(el("span","s",(c.laptop_model||"laptop model")+(c.cutoff!=null?", person from "+Math.round(c.cutoff*100)+"%":"")));
+  }else{lap.appendChild(el("span","v","not checked"));lap.appendChild(el("span","s","no laptop model loaded"))}
+  ck.appendChild(cam);ck.appendChild(lap);d.appendChild(ck);
+  if(c.ground_conf!=null){
+    const a=c.check_ok?["ok","Both say person"]:["warn","Laptop disagrees: camera sent it, laptop sees no person"];
+    d.appendChild(el("div","agree "+a[0],a[1]))}
   const m=el("div","meta"),t=el("span","t","Person "+c.track+" · "+(c.time||""));
-  if(c.level){t.appendChild(el("span","lvl "+(c.level>=2?"likely":"possible"),c.level>=2?"likely person":"possible person"))}
   m.appendChild(t);
-  if(c.why)line(m,"m","Sent because "+c.why);
   const desc=el("span","m");if(c.rgb){const s=el("span","sw");s.style.background=c.rgb;desc.appendChild(s)}
   desc.appendChild(document.createTextNode(c.desc||"no description"));m.appendChild(desc);
   if(c.pos)line(m,"m","Position "+c.pos+" from the drone's start");
@@ -153,8 +177,6 @@ function card(c){
   const tm=[];if(c.on_air!=null)tm.push(c.on_air.toFixed(1)+" s on air");
   if(c.after_seen!=null)tm.push(c.after_seen.toFixed(1)+" s after first report");if(tm.length)line(m,"m",tm.join(", "));
   if(c.taken_to_done!=null)line(m,"m","Taken "+c.taken+", here "+c.taken_to_done.toFixed(1)+" s later");
-  if(c.ground_conf!=null&&state&&state.cutoff!=null){}
-  if(c.check)line(m,c.check_ok?"ok":"warn",c.check);
   d.appendChild(m);return d}
 function render(s){
   state=s;const g=s.gateway.state,age=s.last_rx?Date.now()/1000-s.last_rx:null;
