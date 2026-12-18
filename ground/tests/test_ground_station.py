@@ -59,7 +59,7 @@ def test_parse_serial_line():
 
 def test_roi_is_rebuilt_from_tiles(tmp_path):
     img = _test_image()
-    st = G.GroundStation(tmp_path)
+    st = G.GroundStation(tmp_path, fix_colour=False)  # checks reassembly, not colour
     for p in _roi_packets(img):
         st.handle(p, -90.0, 5.0)
     out = st.finish_roi()
@@ -84,7 +84,7 @@ def test_missing_tile_is_grey_and_reported(tmp_path):
 
 def test_header_is_cached_across_rois(tmp_path):
     img = _test_image()
-    st = G.GroundStation(tmp_path)
+    st = G.GroundStation(tmp_path, fix_colour=False)
     for p in _roi_packets(img, roi=1):
         st.handle(p, -90.0, 5.0)
     second = [p for p in _roi_packets(img, roi=2) if not isinstance(p, P.Hdr)]
@@ -212,7 +212,7 @@ def test_demo_gallery_lists_picture_with_description(tmp_path):
 
 
 def test_drone_restart_does_not_hide_new_pictures(tmp_path):
-    st = G.GroundStation(tmp_path)
+    st = G.GroundStation(tmp_path, fix_colour=False)
     hello = P.Hello(node=1, seq=0, ack_req=True, lat=33.0, lon=73.0, sf=7, frame_w=640, frame_h=480)
     first = _test_image()
     second = Image.fromarray(255 - np.asarray(first))
@@ -327,3 +327,26 @@ def test_picture_capture_time_is_placed_on_the_laptop_clock(tmp_path):
     st.handle(old, -80, 5, t_rx=1004.0)
     st.finish_roi()
     assert st.last_timing["taken_to_done_s"] is None
+
+
+def test_colour_fix_removes_the_green_cast():
+    # A grey scene as the camera sees it: green raised by the measured cast (R 87.4 G 120.5 B 95.0)
+    cast = Image.new("RGB", (32, 32), (87, 120, 95))
+    r, g, b = np.asarray(G.colour_fix(cast)).reshape(-1, 3).mean(0)
+    assert abs(g - (r + b) / 2) < 3
+
+
+def test_colour_fix_keeps_blown_out_areas_neutral_and_vivid_colours_coloured():
+    white = np.asarray(G.colour_fix(Image.new("RGB", (8, 8), (235, 255, 248)))).reshape(-1, 3)[0].astype(int)
+    assert white.max() - white.min() <= 3  # a light or window stays white, not pink
+    blue = np.asarray(G.colour_fix(Image.new("RGB", (8, 8), (10, 20, 250)))).reshape(-1, 3)[0].astype(int)
+    assert blue[2] > 200 and blue[0] < 40  # a vivid blue is not greyed out
+
+
+def test_picture_balance_leaves_missing_tile_grey(tmp_path):
+    img = Image.new("RGB", (64, 32), G.GREY)
+    img.paste(Image.new("RGB", (32, 32), (90, 140, 100)), (0, 0))  # only the left tile arrived
+    out = np.asarray(G.picture_balance(img, [(0, 0, 32, 32)]))
+    assert tuple(out[0, 40]) == G.GREY  # the filler for the missing tile is untouched
+    r, g, b = out[0, 0].astype(int)
+    assert g - (r + b) / 2 < 140 - 95  # the received tile got less green

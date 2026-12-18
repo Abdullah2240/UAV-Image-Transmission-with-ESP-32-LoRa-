@@ -15,6 +15,7 @@ import sys
 import time
 from pathlib import Path
 
+import numpy as np
 from PIL import Image, ImageFile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "protocol"))
@@ -24,15 +25,43 @@ GREY = (128, 128, 128)
 
 # The AI-Thinker OV5640 at 10 MHz XCLK has a fixed green cast: its auto white balance never converges at that
 # clock, and raising the clock to 20 MHz (which does fix it) overheats the board, so it is corrected here
-# instead. Measured 2026-12-15 over a full frame of a neutral scene: R 102.7 G 122.1 B 109.2, mean 111.3.
-# These gains pull the channels back to that mean, so overall brightness is unchanged and little clips.
-COLOUR_GAIN = (111.3 / 102.7, 111.3 / 122.1, 111.3 / 109.2)  # ~ (1.08, 0.91, 1.02)
+# instead. First measured 2026-12-15 on one neutral scene (gains 1.08, 0.91, 1.02); that left the received
+# pictures of the 17 Dec live run still +12.8 greener than red/blue. Re-measured 2026-12-18 over the mid-tones
+# (no channel above 235 or below 10) of all 40 pictures of that run: R 87.4 G 120.5 B 95.0, mean 101.0.
+COLOUR_GAIN = (1.155, 0.838, 1.063)
+# Where the sensor is near saturation, green clips first, so scaling the channels turns lights and windows
+# pink. Once even the dimmest raw channel reaches this, the pixel fades to neutral grey (fully at +60).
+# The dimmest channel, not the brightest: a vivid red or blue shirt has one channel high but is not blown out.
+HIGHLIGHT_FROM = 150
+# The cast also changes with the light (stronger in dim rooms), so each finished picture gets a gentle extra
+# balance from its own mid-tones: half-strength and capped, so a scene that really is one colour (a green
+# wall) is not pushed to purple. 17 Dec run: green excess 12.8 -> 3.2; dim 18 Dec run: 17.8 -> 8.9.
+PICTURE_BALANCE_LIMITS = (0.85, 1.2)
 
 
 def colour_fix(img: "Image.Image") -> "Image.Image":
     """Undoes the camera's fixed green cast. Apply per tile, never to the grey 'missing tile' filler."""
-    return Image.merge("RGB", [ch.point(lambda v, g=g: min(255, round(v * g)))
-                               for ch, g in zip(img.split(), COLOUR_GAIN)])
+    a = np.asarray(img.convert("RGB"), dtype=np.float32)
+    out = np.clip(a * np.array(COLOUR_GAIN, dtype=np.float32), 0, 255)
+    w = np.clip((a.min(axis=2) - HIGHLIGHT_FROM) / 60.0, 0, 1)[..., None]
+    out = out * (1 - w) + out.mean(axis=2, keepdims=True) * w
+    return Image.fromarray(np.round(out).astype(np.uint8), "RGB")
+
+
+def picture_balance(canvas: "Image.Image", boxes: list[tuple[int, int, int, int]]) -> "Image.Image":
+    """Gentle per-picture white balance over the received tiles only (boxes), so the grey filler stays neutral."""
+    if not boxes:
+        return canvas
+    a = np.asarray(canvas, dtype=np.float32).copy()
+    px = np.concatenate([a[y0:y1, x0:x1].reshape(-1, 3) for x0, y0, x1, y1 in boxes])
+    mid = px[(px.max(axis=1) < 220) & (px.min(axis=1) > 8)]
+    if len(mid) < 30:  # almost all black or blown out: nothing reliable to balance on
+        return canvas
+    mean = mid.mean(axis=0)
+    gain = np.clip(np.sqrt(mean.mean() / np.maximum(mean, 1)), *PICTURE_BALANCE_LIMITS)
+    for x0, y0, x1, y1 in boxes:
+        a[y0:y1, x0:x1] = np.clip(a[y0:y1, x0:x1] * gain, 0, 255)
+    return Image.fromarray(np.round(a).astype(np.uint8), "RGB")
 EOI = b"\xff\xd9"
 
 # The laptop's second opinion calls a picture a person from this score. Set on 17 Dec for plain YOLO11m: it scores small
@@ -332,6 +361,7 @@ class GroundStation:
         canvas = Image.new("RGB", (r.w, r.h), GREY)
         cols = r.w // r.tile
         missing = []
+        boxes = []
         for i in range(r.n_tiles):
             body = tiles.get(i)
             if body is None or hdr is None:
@@ -355,7 +385,11 @@ class GroundStation:
             patch = tile.convert("RGB")
             if self.fix_colour:
                 patch = colour_fix(patch)  # per tile: the grey filler for missing tiles must stay neutral
-            canvas.paste(patch, ((i % cols) * r.tile, (i // cols) * r.tile))
+            x0, y0 = (i % cols) * r.tile, (i // cols) * r.tile
+            canvas.paste(patch, (x0, y0))
+            boxes.append((x0, y0, x0 + patch.width, y0 + patch.height))
+        if self.fix_colour:
+            canvas = picture_balance(canvas, boxes)
         return canvas, missing, hdr
 
     def _finished(self, key, r: P.RoiInfo, canvas, path: Path, hdr) -> Path:
