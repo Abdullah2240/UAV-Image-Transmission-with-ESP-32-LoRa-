@@ -284,7 +284,7 @@ class DemoStation(G.GroundStation):
             tm = self.last_timing
             self.info["rois"].append(dict(track=r.track, file=f"{self.roi_stem(r.track, r.roi)}_x4.png", w=r.w, h=r.h, q=r.quality,
                                           bytes=self._bytes.get(key, 0), missing=list(self.last_missing),
-                                          time=G.clock(tm.get("rx_done"))[:8] or time.strftime("%H:%M:%S"), ground_conf=conf,
+                                          time=G.clock(tm.get("rx_done"))[:10] or time.strftime("%H:%M:%S"), ground_conf=conf,
                                           on_air=tm.get("on_air_s"), after_seen=tm.get("after_first_seen_s"),
                                           taken=G.clock(tm.get("taken"))[:10], taken_to_done=tm.get("taken_to_done_s"),
                                           rgb=self._rgb.get(r.track), why=P.why_sent(r),
@@ -412,7 +412,9 @@ def main():
                 continue
             if parsed is None:
                 text = line.strip()[:100]
-                if text and not text.startswith("MODEM") and text != last_note:  # status lines repeat: show changes
+                # Heartbeats (every 5 s) would push the real events out of the log: they stay in session.log only,
+                # unless the gateway's radio reports a fault.
+                if text and not text.startswith(("MODEM", "STAT radio 0 ")) and text != last_note:
                     st.live.event("gateway", text, t_rx)
                     last_note = text
                 continue

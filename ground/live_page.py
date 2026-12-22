@@ -29,7 +29,7 @@ class LiveState:
 
     def __init__(self, out: Path):
         self.out = out
-        self.events: deque = deque(maxlen=60)
+        self.events: deque = deque(maxlen=500)
         self.gateway = {"state": "starting", "since": time.time()}
         self.packets = 0
         self.bad = 0
@@ -119,7 +119,9 @@ h2{font-size:14px;margin:0 0 10px;color:var(--mut);font-weight:600;text-transfor
 .lvl{font-size:12px;font-weight:600;padding:1px 7px;border-radius:999px;margin-left:6px}
 .possible{color:var(--warn);border:1px solid var(--warn)}.likely{color:var(--ok);border:1px solid var(--ok)}
 .sw{display:inline-block;width:11px;height:11px;border-radius:3px;vertical-align:-1px;margin-right:5px;border:1px solid var(--line)}
-.feed{list-style:none;margin:0;padding:0;max-height:70vh;overflow:auto}.feed li{padding:6px 0;border-bottom:1px solid var(--line);font-size:13px}
+.log{position:sticky;top:20px;align-self:start;margin:0;height:calc(100vh - 40px);display:flex;flex-direction:column}
+@media (max-width:900px){.log{position:static;height:auto;max-height:80vh}}
+.feed{list-style:none;margin:0;padding:0;flex:1;min-height:0;overflow:auto;overflow-wrap:anywhere}.feed li{padding:6px 0;border-bottom:1px solid var(--line);font-size:13px}
 .feed .tm{color:var(--mut);font-variant-numeric:tabular-nums;margin-right:6px}
 .k{font-size:11px;font-weight:650;padding:0 5px;border-radius:4px;margin-right:6px;border:1px solid var(--line)}
 .empty{color:var(--mut);padding:30px 0}
@@ -130,7 +132,6 @@ h2{font-size:14px;margin:0 0 10px;color:var(--mut);font-weight:600;text-transfor
 .agree{padding:6px 12px;font-size:13px;font-weight:600;border-bottom:1px solid var(--line)}
 .agree.ok{background:color-mix(in srgb,var(--ok) 12%,transparent)}.agree.warn{background:color-mix(in srgb,var(--warn) 14%,transparent)}
 .agree.m{background:transparent}
-.card.dim{opacity:.55}.card.dim:hover{opacity:1}
 .sub{font-size:13px;color:var(--mut);margin:-4px 0 10px}
 </style></head><body>
 <header><h1>Search &amp; rescue over LoRa: live</h1>
@@ -141,19 +142,18 @@ h2{font-size:14px;margin:0 0 10px;color:var(--mut);font-weight:600;text-transfor
 <span class="stat">laptop check <b id="model">-</b></span></header>
 <div class="layout"><div>
 <div class="panel"><h2>Receiving now</h2><div id="now" class="empty">No picture on the way.</div></div>
-<h2>Pictures received</h2><div class="sub">Pictures both models call a person come first, newest first; pictures the laptop rejects are faded, below.</div><div id="cards" class="grid"></div><div id="nocards" class="empty">Waiting for the first picture...</div>
-</div><div class="panel"><h2>What came in</h2><ul id="feed" class="feed"></ul></div></div>
+<h2>Pictures received</h2><div class="sub">Newest first, in the same order as the log. Times are when the picture finished arriving.</div><div id="cards" class="grid"></div><div id="nocards" class="empty">Waiting for the first picture...</div>
+</div><div class="panel log"><h2>What came in</h2><ul id="feed" class="feed"></ul></div></div>
 <script>
 const $=id=>document.getElementById(id);
 function el(tag,cls,text){const e=document.createElement(tag);if(cls)e.className=cls;if(text!==undefined)e.textContent=text;return e}
 function hms(t){if(!t)return"-";const d=new Date(t*1000);return d.toLocaleTimeString([], {hour12:false})+"."+String(d.getMilliseconds()).padStart(3,"0").slice(0,1)}
 function ago(t){if(!t)return"-";const s=Date.now()/1000-t;return s<60?s.toFixed(0)+" s ago":Math.floor(s/60)+" min ago"}
-let shown=0,lastLive=-1,state=null;
+let shown=0,shownLog="",lastLive=-1,state=null;
 function line(parent,cls,text){parent.appendChild(el("span",cls||"m",text))}
 function card(c){
   const d=el("div","card"),img=el("img");img.src=c.file;img.alt="person "+c.track;d.appendChild(img);
   // Two verdicts side by side: what the camera's model decided on the drone, and what the laptop's model says.
-  if(c.ground_conf!=null&&!c.check_ok)d.classList.add("dim");  // the laptop sees no person: shown faded, further down
   const ck=el("div","checks"),cam=el("div","chk"),lap=el("div","chk");
   cam.appendChild(el("span","who","Camera model"));
   const lv=c.level>=2?"likely person":c.level?"possible person":"sent";
@@ -169,7 +169,7 @@ function card(c){
   if(c.ground_conf!=null){
     const a=c.check_ok?["ok","Both say person"]:["warn","Laptop disagrees: camera sent it, laptop sees no person"];
     d.appendChild(el("div","agree "+a[0],a[1]))}
-  const m=el("div","meta"),t=el("span","t","Person "+c.track+" · "+(c.time||""));
+  const m=el("div","meta"),t=el("span","t","Person "+c.track+" · arrived "+(c.time||""));
   m.appendChild(t);
   const desc=el("span","m");if(c.rgb){const s=el("span","sw");s.style.background=c.rgb;desc.appendChild(s)}
   desc.appendChild(document.createTextNode(c.desc||"no description"));m.appendChild(desc);
@@ -195,11 +195,15 @@ function render(s){
     info.appendChild(el("div","m",s.live.w+"×"+s.live.h+" px, quality "+s.live.q+(s.live.why?" · sent because "+s.live.why:"")));
     info.appendChild(el("div","m","started "+hms(s.live.since)));now.appendChild(info)}
   else if(!s.live&&lastLive!==-2){lastLive=-2;now.className="empty";now.textContent="No picture on the way."}
-  if(s.cards.length!==shown){const box=$("cards");box.textContent="";const order=s.cards.slice().reverse();  // newest first, then confirmed people ahead of rejected ones
-    order.sort((a,b)=>(b.check_ok!==false)-(a.check_ok!==false));for(const c of order)box.appendChild(card(c));shown=s.cards.length}
+  if(s.cards.length!==shown){const box=$("cards");box.textContent="";const order=s.cards.slice().reverse();  // newest first, like the log
+    for(const c of order)box.appendChild(card(c));shown=s.cards.length}
   $("nocards").style.display=s.cards.length?"none":"block";
-  const f=$("feed");f.textContent="";for(const e of s.events){const li=el("li");li.appendChild(el("span","tm",hms(e.t)));
-    li.appendChild(el("span","k",e.kind));li.appendChild(document.createTextNode(e.text));f.appendChild(li)}}
+  // Redrawn only when something new came in, and a reader who scrolled down keeps their place.
+  const ev=s.events.slice().sort((a,b)=>b.t-a.t),sig=ev.length+"|"+(ev[0]?ev[0].t+ev[0].text:"")+"|"+(s.events[0]?s.events[0].text:"");
+  if(sig===shownLog)return;shownLog=sig;
+  const f=$("feed"),top=f.scrollTop,h=f.scrollHeight;f.textContent="";for(const e of ev){const li=el("li");li.appendChild(el("span","tm",hms(e.t)));
+    li.appendChild(el("span","k",e.kind));li.appendChild(document.createTextNode(e.text));f.appendChild(li)}
+  f.scrollTop=top>5?top+f.scrollHeight-h:0}
 async function tick(){try{const r=await fetch("state.json?t="+Date.now(),{cache:"no-store"});if(r.ok)render(await r.json())}catch(e){}
   if(state)$("last").textContent=ago(state.last_rx)}
 tick();setInterval(tick,1000);
